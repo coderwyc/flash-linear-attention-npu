@@ -19,6 +19,7 @@ gate/
 │   ├── tolerance.py     # mixed_tolerance_bm 本地复刻（判定+阈值，禁止改）
 │   └── bench_driver.py  # bench 脚本公共 argparse/驱动
 ├── glm_accuracy/        # CPU FP64 golden 对比，退出码非零即失败
+├── glm_determinism/     # §5.3 自建 binary-equal 确定性门槛（100 轮逐位比对）
 └── glm_perf/            # 附录B骨架 bench 脚本 + cases.json + msopprof run_all.sh
 ```
 
@@ -55,10 +56,29 @@ bash gate/glm_perf/run_all.sh <输出目录> [DEVICE_ID]
 --aic-metrics=BasicInfo`），原始输出保留在 `<out>/<case_id>/<kernel>/OPPROF_*`，
 汇总 `<out>/summary.csv`（case,kernel_name,samples,min,median,max_us）。
 V2 case 的三 kernel（ChunkKdaFwdPrepare/ChunkFwdH/ChunkKdaFwdFinalize）分别采集，
-对比时需自行求和；若手册口径 kernel 名无数据，自动用 cases.json 的
-`kernel_symbols`（op_kernel 内 `__global__` 符号名）重采一次。
+对比时需自行求和。
 
-单 case 手动跑：
+**kernel 名匹配**：msopprof `--kernel-name` 匹配的是落盘的编译 kernel 全名
+（如 `RecurrentKda_<hash>_0`、`CausalConv1d_<hash>_1_mix_aiv`、
+`ChunkKdaFwd_<hash>_2_mix_aic`、`ChunkKdaFwdPrepare_*`/`ChunkFwdH_*`/
+`ChunkKdaFwdFinalize_*`，hash 随构建变化），手册口径的逻辑名匹配不到数据。
+cases.json 的 `kernel_patterns` 记录对应通配模式（`RecurrentKda*` 等），
+run_all.sh 一律用通配采集；`kernel_names` 只作目录名与汇总列。
+采集成功判据是 OPPROF 目录下出现 csv（无匹配时 msopprof 也会建空目录）。
+csv 结构 `<kernel>/<launch_idx>/OpBasicInfo_*.csv`，每行一次 launch 的
+`Task Duration(us)`。
+
+## 确定性门槛（手册 §5.3 自建部分）
+
+```bash
+python3 gate/glm_determinism/determinism_check.py --case <id> --loops 100 --device 2
+```
+
+每轮从 CPU 主副本重新拷贝输入（inplace 算子输入逐位相同），输出与第 0 轮
+逐位比对（NaN 掩码不一致判负，语义同 ATK `compare_torch_data`）。chunk_kda_fwd
+走 ATK `-scope=determinism`（`DC_LOOP_NUMS=100`），其余算子用本脚本。
+
+## 单 case 手动跑
 
 ```bash
 python3 gate/glm_perf/bench_<op>.py --case <id> --repeats 30 --device 2 \
@@ -127,7 +147,10 @@ golden 在输出 dtype 上向 +inf 的 nextafter 间距）。`gate/common/tolera
 4. **手册 §0.1 V2 kernel 名是 OpDef 类名**（ChunkKdaFwdPrepare/ChunkFwdH/
    ChunkKdaFwdFinalize），op_kernel 内 `__global__` 符号实为
    `chunk_kda_fwd_prepare`/`chunk_gated_delta_rule_fwd_h`/`chunk_kda_fwd_finalize`。
-   cases.json 两者都记录；run_all.sh 先用手册名，匹配不到数据自动用符号名重试。
+   而 msopprof 落盘的编译全名另带 hash 与后缀（如
+   `ChunkKdaFwdPrepare_<hash>_32513566_mix_aic`）——采集统一用 cases.json 的
+   `kernel_patterns` 通配（见上文"性能采集"），kernel_names/kernel_symbols
+   仅作逻辑标识。
 5. **手册 §5.1 所指 `tests/reference/recurrent_kda_reference.py` 在仓内不存在**；
    recurrent_kda 的 CPU golden 实际在
    `tests/atk/recurrent_kda/executor_recurrent_kda.py` 的 `recurrent_kda_reference`，

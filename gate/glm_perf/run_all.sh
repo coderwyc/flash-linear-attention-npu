@@ -26,44 +26,55 @@ import json, sys
 doc = json.load(open(sys.argv[1]))
 for case in doc["cases"]:
     kernels = "|".join(case["kernel_names"])
-    symbols = "|".join(case["kernel_symbols"])
-    print(f'{case["id"]}\t{case["bench_script"]}\t{kernels}\t{symbols}')
+    # msopprof --kernel-name 匹配的是落盘的编译 kernel 全名（如
+    # RecurrentKda_<hash>_0 / ChunkKdaFwd_<hash>_2_mix_aic），必须用
+    # cases.json 的 kernel_patterns 通配；逻辑名只作目录名与汇总列
+    patterns = "|".join(case.get("kernel_patterns") or [k + "*" for k in case["kernel_names"]])
+    print(f'{case["id"]}\t{case["bench_script"]}\t{kernels}\t{patterns}')
 EOF
 )
 
+# 采集是否成功的判据：OPPROF 目录下解析出 csv（msopprof 在“无匹配 kernel”时
+# 也会建空 OPPROF 目录，不能只看目录存在）
+has_samples() {
+    find "$1" -name "*.csv" -type f 2>/dev/null | grep -q .
+}
+
 fail=0
 for line in "${LINES[@]}"; do
-    IFS=$'\t' read -r case_id script kernels symbols <<< "${line}"
+    IFS=$'\t' read -r case_id script kernels patterns <<< "${line}"
     IFS='|' read -ra kernel_arr <<< "${kernels}"
-    IFS='|' read -ra symbol_arr <<< "${symbols}"
+    IFS='|' read -ra pattern_arr <<< "${patterns}"
     for i in "${!kernel_arr[@]}"; do
         kernel="${kernel_arr[$i]}"
-        symbol="${symbol_arr[$i]:-${kernel}}"
+        pattern="${pattern_arr[$i]:-${kernel}*}"
         dest="${OUT}/${case_id}/${kernel}"
         mkdir -p "${dest}"
-        echo "===== ${case_id} kernel=${kernel} ====="
+        echo "===== ${case_id} kernel=${kernel} pattern=${pattern} ====="
         msopprof \
             --application="python3 ${SCRIPT_DIR}/${script} --case ${case_id} --repeats 30 --device ${DEVICE}" \
             --output="${dest}" \
             --aic-metrics=BasicInfo \
-            --kernel-name="${kernel}" \
+            --kernel-name="${pattern}" \
             --launch-count=20 \
             --warm-up=10 \
             --kill=off || fail=1
-        # 手册口径名匹配不到数据时，用 op_kernel 符号名兜底重采一次
-        if ! find "${dest}" -name "OPPROF_*" -type d | grep -q .; then
-            if [ "${symbol}" != "${kernel}" ]; then
-                echo "----- ${kernel} 无数据，用符号名 ${symbol} 重试 -----"
+        # 通配未采到数据时，去掉尾部通配符用精确前缀兜底重采一次
+        if ! has_samples "${dest}"; then
+            exact="${pattern%\*}"
+            if [ "${exact}" != "${pattern}" ]; then
+                echo "----- ${pattern} 无数据，用前缀 ${exact} 重试 -----"
                 msopprof \
                     --application="python3 ${SCRIPT_DIR}/${script} --case ${case_id} --repeats 30 --device ${DEVICE}" \
                     --output="${dest}" \
                     --aic-metrics=BasicInfo \
-                    --kernel-name="${symbol}" \
+                    --kernel-name="${exact}" \
                     --launch-count=20 \
                     --warm-up=10 \
                     --kill=off || fail=1
             fi
         fi
+        has_samples "${dest}" || { echo "[ERROR] ${case_id}/${kernel} 两次采集均无数据"; fail=1; }
     done
 done
 

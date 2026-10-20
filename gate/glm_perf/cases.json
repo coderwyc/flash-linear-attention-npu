@@ -20,7 +20,10 @@
         "t": 1,
         "accepted": "none"
       },
-      "note": "decode"
+      "note": "decode",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_decode_n8_t1",
@@ -38,7 +41,10 @@
         "t": 1,
         "accepted": "none"
       },
-      "note": "decode"
+      "note": "decode",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_decode_n32_t1",
@@ -56,7 +62,10 @@
         "t": 1,
         "accepted": "none"
       },
-      "note": "decode 纯，主战场"
+      "note": "decode 纯，主战场",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_decode_n64_t1",
@@ -74,7 +83,10 @@
         "t": 1,
         "accepted": "none"
       },
-      "note": "decode"
+      "note": "decode",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_decode_n128_t1",
@@ -92,7 +104,10 @@
         "t": 1,
         "accepted": "none"
       },
-      "note": "decode"
+      "note": "decode",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n1_t4_acc_full",
@@ -110,7 +125,10 @@
         "t": 4,
         "accepted": "full"
       },
-      "note": "MTP num_spec=3+1 num_accepted_tokens 全收"
+      "note": "MTP num_spec=3+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n1_t4_acc_partial",
@@ -128,7 +146,10 @@
         "t": 4,
         "accepted": "partial"
       },
-      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收"
+      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n1_t6_acc_full",
@@ -146,7 +167,10 @@
         "t": 6,
         "accepted": "full"
       },
-      "note": "MTP num_spec=5+1 num_accepted_tokens 全收"
+      "note": "MTP num_spec=5+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n1_t6_acc_partial",
@@ -164,7 +188,10 @@
         "t": 6,
         "accepted": "partial"
       },
-      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收"
+      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n8_t4_acc_full",
@@ -182,7 +209,10 @@
         "t": 4,
         "accepted": "full"
       },
-      "note": "MTP num_spec=3+1 num_accepted_tokens 全收"
+      "note": "MTP num_spec=3+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n8_t4_acc_partial",
@@ -200,7 +230,10 @@
         "t": 4,
         "accepted": "partial"
       },
-      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收"
+      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n8_t6_acc_full",
@@ -218,7 +251,10 @@
         "t": 6,
         "accepted": "full"
       },
-      "note": "MTP num_spec=5+1 num_accepted_tokens 全收"
+      "note": "MTP num_spec=5+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n8_t6_acc_partial",
@@ -236,7 +272,10 @@
         "t": 6,
         "accepted": "partial"
       },
-      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收"
+      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n32_t4_acc_full",
@@ -254,7 +293,10 @@
         "t": 4,
         "accepted": "full"
       },
-      "note": "MTP num_spec=3+1 num_accepted_tokens 全收"
+      "note": "MTP num_spec=3+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n32_t4_acc_partial",
@@ -272,7 +314,10 @@
         "t": 4,
         "accepted": "partial"
       },
-      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收"
+      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n32_t6_acc_full",
@@ -290,7 +335,10 @@
         "t": 6,
         "accepted": "full"
       },
-      "note": "MTP num_spec=5+1 num_accepted_tokens 全收"
+      "note": "MTP num_spec=5+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n32_t6_acc_partial",
@@ -308,7 +356,10 @@
         "t": 6,
         "accepted": "partial"
       },
-      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收"
+      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n64_t4_acc_full",
@@ -326,7 +377,10 @@
         "t": 4,
         "accepted": "full"
       },
-      "note": "MTP num_spec=3+1 num_accepted_tokens 全收"
+      "note": "MTP num_spec=3+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n64_t4_acc_partial",
@@ -344,7 +398,10 @@
         "t": 4,
         "accepted": "partial"
       },
-      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收"
+      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n64_t6_acc_full",
@@ -362,7 +419,10 @@
         "t": 6,
         "accepted": "full"
       },
-      "note": "MTP num_spec=5+1 num_accepted_tokens 全收"
+      "note": "MTP num_spec=5+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "rkda_mtp_n64_t6_acc_partial",
@@ -380,7 +440,10 @@
         "t": 6,
         "accepted": "partial"
       },
-      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收"
+      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
     },
     {
       "id": "conv_update_decode_n1_t1",
@@ -399,7 +462,10 @@
         "channels": 24576,
         "accepted": "none"
       },
-      "note": "decode，通道 24576"
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_decode_n8_t1",
@@ -418,7 +484,10 @@
         "channels": 24576,
         "accepted": "none"
       },
-      "note": "decode，通道 24576"
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_decode_n32_t1",
@@ -437,7 +506,10 @@
         "channels": 24576,
         "accepted": "none"
       },
-      "note": "decode，通道 24576"
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_decode_n64_t1",
@@ -456,7 +528,10 @@
         "channels": 24576,
         "accepted": "none"
       },
-      "note": "decode，通道 24576"
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_decode_n128_t1",
@@ -475,7 +550,10 @@
         "channels": 24576,
         "accepted": "none"
       },
-      "note": "decode，通道 24576"
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n1_t4_acc_full",
@@ -494,7 +572,10 @@
         "channels": 24576,
         "accepted": "full"
       },
-      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576"
+      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n1_t4_acc_partial",
@@ -513,7 +594,10 @@
         "channels": 24576,
         "accepted": "partial"
       },
-      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576"
+      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n1_t6_acc_full",
@@ -532,7 +616,10 @@
         "channels": 24576,
         "accepted": "full"
       },
-      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576"
+      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n1_t6_acc_partial",
@@ -551,7 +638,10 @@
         "channels": 24576,
         "accepted": "partial"
       },
-      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576"
+      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n8_t4_acc_full",
@@ -570,7 +660,10 @@
         "channels": 24576,
         "accepted": "full"
       },
-      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576"
+      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n8_t4_acc_partial",
@@ -589,7 +682,10 @@
         "channels": 24576,
         "accepted": "partial"
       },
-      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576"
+      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n8_t6_acc_full",
@@ -608,7 +704,10 @@
         "channels": 24576,
         "accepted": "full"
       },
-      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576"
+      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n8_t6_acc_partial",
@@ -627,7 +726,10 @@
         "channels": 24576,
         "accepted": "partial"
       },
-      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576"
+      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n32_t4_acc_full",
@@ -646,7 +748,10 @@
         "channels": 24576,
         "accepted": "full"
       },
-      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576"
+      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n32_t4_acc_partial",
@@ -665,7 +770,10 @@
         "channels": 24576,
         "accepted": "partial"
       },
-      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576"
+      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n32_t6_acc_full",
@@ -684,7 +792,10 @@
         "channels": 24576,
         "accepted": "full"
       },
-      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576"
+      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n32_t6_acc_partial",
@@ -703,7 +814,10 @@
         "channels": 24576,
         "accepted": "partial"
       },
-      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576"
+      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n64_t4_acc_full",
@@ -722,7 +836,10 @@
         "channels": 24576,
         "accepted": "full"
       },
-      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576"
+      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n64_t4_acc_partial",
@@ -741,7 +858,10 @@
         "channels": 24576,
         "accepted": "partial"
       },
-      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576"
+      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n64_t6_acc_full",
@@ -760,7 +880,10 @@
         "channels": 24576,
         "accepted": "full"
       },
-      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576"
+      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_mtp_n64_t6_acc_partial",
@@ -779,7 +902,10 @@
         "channels": 24576,
         "accepted": "partial"
       },
-      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576"
+      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_update_decode_n32_t1_c3072",
@@ -798,7 +924,10 @@
         "channels": 3072,
         "accepted": "none"
       },
-      "note": "线上 TP8 等效：单卡通道 24576/8=3072"
+      "note": "线上 TP8 等效：单卡通道 24576/8=3072",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "chunk_kda_t512",
@@ -814,7 +943,10 @@
       "params": {
         "t": 512
       },
-      "note": "work_items=512，融合 kernel"
+      "note": "work_items=512，融合 kernel",
+      "kernel_patterns": [
+        "ChunkKdaFwd_*"
+      ]
     },
     {
       "id": "chunk_kda_t1024",
@@ -830,7 +962,10 @@
       "params": {
         "t": 1024
       },
-      "note": "work_items=1024，融合 kernel"
+      "note": "work_items=1024，融合 kernel",
+      "kernel_patterns": [
+        "ChunkKdaFwd_*"
+      ]
     },
     {
       "id": "chunk_kda_t2048",
@@ -846,7 +981,10 @@
       "params": {
         "t": 2048
       },
-      "note": "work_items=2048，融合 kernel"
+      "note": "work_items=2048，融合 kernel",
+      "kernel_patterns": [
+        "ChunkKdaFwd_*"
+      ]
     },
     {
       "id": "chunk_kda_t4096",
@@ -866,7 +1004,12 @@
       "params": {
         "t": 4096
       },
-      "note": "work_items=4096，V2 三算子组合，三 kernel 分别采集求和"
+      "note": "work_items=4096，V2 三算子组合，三 kernel 分别采集求和",
+      "kernel_patterns": [
+        "ChunkKdaFwdPrepare_*",
+        "ChunkFwdH_*",
+        "ChunkKdaFwdFinalize_*"
+      ]
     },
     {
       "id": "chunk_kda_t8192",
@@ -886,7 +1029,12 @@
       "params": {
         "t": 8192
       },
-      "note": "work_items=8192，V2 三算子组合，三 kernel 分别采集求和"
+      "note": "work_items=8192，V2 三算子组合，三 kernel 分别采集求和",
+      "kernel_patterns": [
+        "ChunkKdaFwdPrepare_*",
+        "ChunkFwdH_*",
+        "ChunkKdaFwdFinalize_*"
+      ]
     },
     {
       "id": "chunk_kda_t16384",
@@ -906,7 +1054,12 @@
       "params": {
         "t": 16384
       },
-      "note": "work_items=16384，V2 三算子组合，三 kernel 分别采集求和"
+      "note": "work_items=16384，V2 三算子组合，三 kernel 分别采集求和",
+      "kernel_patterns": [
+        "ChunkKdaFwdPrepare_*",
+        "ChunkFwdH_*",
+        "ChunkKdaFwdFinalize_*"
+      ]
     },
     {
       "id": "chunk_kda_t32768",
@@ -926,7 +1079,12 @@
       "params": {
         "t": 32768
       },
-      "note": "work_items=32768，V2 三算子组合，三 kernel 分别采集求和"
+      "note": "work_items=32768，V2 三算子组合，三 kernel 分别采集求和",
+      "kernel_patterns": [
+        "ChunkKdaFwdPrepare_*",
+        "ChunkFwdH_*",
+        "ChunkKdaFwdFinalize_*"
+      ]
     },
     {
       "id": "conv_fn_t1024_init_t",
@@ -944,7 +1102,10 @@
         "channels": 24576,
         "has_initial_state": true
       },
-      "note": "prefill，has_initial_state=True，通道 24576"
+      "note": "prefill，has_initial_state=True，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_fn_t1024_init_f",
@@ -962,7 +1123,10 @@
         "channels": 24576,
         "has_initial_state": false
       },
-      "note": "prefill，has_initial_state=False，通道 24576"
+      "note": "prefill，has_initial_state=False，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_fn_t4096_init_t",
@@ -980,7 +1144,10 @@
         "channels": 24576,
         "has_initial_state": true
       },
-      "note": "prefill，has_initial_state=True，通道 24576"
+      "note": "prefill，has_initial_state=True，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_fn_t4096_init_f",
@@ -998,7 +1165,10 @@
         "channels": 24576,
         "has_initial_state": false
       },
-      "note": "prefill，has_initial_state=False，通道 24576"
+      "note": "prefill，has_initial_state=False，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_fn_t16384_init_t",
@@ -1016,7 +1186,10 @@
         "channels": 24576,
         "has_initial_state": true
       },
-      "note": "prefill，has_initial_state=True，通道 24576"
+      "note": "prefill，has_initial_state=True，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     },
     {
       "id": "conv_fn_t16384_init_f",
@@ -1034,7 +1207,10 @@
         "channels": 24576,
         "has_initial_state": false
       },
-      "note": "prefill，has_initial_state=False，通道 24576"
+      "note": "prefill，has_initial_state=False，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
     }
   ]
 }
