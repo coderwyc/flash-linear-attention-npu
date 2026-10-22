@@ -25,18 +25,15 @@ using namespace Ops::Transformer::OpTiling;
 inline DimTileChoice ChooseCanonicalUpdateBaseDimChoice(gert::TilingContext *context, int64_t batch, int64_t dim,
                                                         uint32_t coreNum)
 {
-    const int64_t candidates[] = {4096, 2048, 1024, 512, 384, 192};
+    const int64_t candidates[] = {4096, 2048, 1024, 512, 384, 192, 624, 2464};
+    DimTileChoice bestOver;
+    int64_t bestOverWaves = std::numeric_limits<int64_t>::max();
+    int64_t bestOverRemainder = std::numeric_limits<int64_t>::max();
+    DimTileChoice bestUnder;
 
-    auto chooseOnce = [&](bool requireExactDiv) -> DimTileChoice {
-        DimTileChoice bestOver;
-        int64_t bestOverGap = std::numeric_limits<int64_t>::max();
-        DimTileChoice bestUnder;
-
-        for (int64_t baseDim : candidates) {
-            if (baseDim <= 0) {
-                continue;
-            }
-            if (requireExactDiv && (dim % baseDim != 0)) {
+    for (int64_t baseDim : candidates) {
+        for (bool requireExactDiv : {true, false}) {
+            if (baseDim <= 0 || (requireExactDiv && (dim % baseDim != 0))) {
                 continue;
             }
 
@@ -50,24 +47,23 @@ inline DimTileChoice ChooseCanonicalUpdateBaseDimChoice(gert::TilingContext *con
                     "DimTile(update) candidate[%s]: baseDim[%ld], baseDimCnt[%ld], gridSize[%ld], coreNum[%u].",
                     requireExactDiv ? "exact" : "tail", baseDim, baseDimCnt, gridSize, coreNum);
             if (gridSize >= static_cast<int64_t>(coreNum)) {
-                const int64_t gap = gridSize - static_cast<int64_t>(coreNum);
-                if (gap < bestOverGap) {
+                const int64_t waves = CeilDivInt64(gridSize, static_cast<int64_t>(coreNum));
+                const int64_t remainder = gridSize % static_cast<int64_t>(coreNum);
+                if (bestOver.baseDim == 0 || waves < bestOverWaves ||
+                    (waves == bestOverWaves && remainder < bestOverRemainder) ||
+                    (waves == bestOverWaves && remainder == bestOverRemainder && gridSize < bestOver.gridSize)) {
                     bestOver = {baseDim, baseDimCnt, gridSize};
-                    bestOverGap = gap;
+                    bestOverWaves = waves;
+                    bestOverRemainder = remainder;
                 }
             } else if (gridSize > bestUnder.gridSize ||
                        (gridSize == bestUnder.gridSize && baseDim < bestUnder.baseDim)) {
                 bestUnder = {baseDim, baseDimCnt, gridSize};
             }
         }
-
-        return (bestOver.baseDim != 0) ? bestOver : bestUnder;
-    };
-
-    DimTileChoice result = chooseOnce(true);
-    if (result.baseDim == 0) {
-        result = chooseOnce(false);
     }
+
+    DimTileChoice result = (bestOver.baseDim != 0) ? bestOver : bestUnder;
     OP_LOGD(context, "DimTile(update) chosen: baseDim[%ld], baseDimCnt[%ld], gridSize[%ld].", result.baseDim,
             result.baseDimCnt, result.gridSize);
     return result;
