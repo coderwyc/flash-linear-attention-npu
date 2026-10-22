@@ -946,6 +946,10 @@ private:
         if (realV_ == 0) {
             return false;
         }
+        for (int64_t seq_i = seq0; seq_i < seq1; ++seq_i) {
+            uint64_t gbOffset = head_i + static_cast<uint64_t>(seq_i - seq0) * NV_;
+            betaCache_[seq_i - seq0] = LoadBeta(gbOffset);
+        }
         uint64_t nextVOffset = statePrefetched ? vStep_ : 0;
         uint32_t queuedBufferNum = statePrefetched ? 1 : 0;
         for (uint32_t bufferIdx = queuedBufferNum;
@@ -974,13 +978,12 @@ private:
             bool hasPendingAttn = false;
             bool hasPendingState = false;
             for (int64_t seq_i = seq0; seq_i < seq1; seq_i++) {
-                uint64_t gbOffset = head_i + static_cast<uint64_t>(seq_i - seq0) * NV_;
                 uint64_t curQKOffset = static_cast<uint64_t>(seq_i - seq0) * alignK_;
                 uint64_t curVOffset = static_cast<uint64_t>(seq_i - seq0) * alignV_ + v_i;
                 uint64_t attnOffset = (static_cast<uint64_t>(seq_i) * NV_ + head_i) * realV_ + v_i;
                 uint64_t curStateSlot = StateSlotForToken(batchIdx, seq0, seq_i);
                 uint64_t curStateOutSlot = curStateSlot;
-                beta_ = LoadBeta(gbOffset);
+                beta_ = betaCache_[seq_i - seq0];
                 Compute(curSingleV, curQKOffset, curVOffset);
                 if (attnOutBufferNum_ == BUFFER_NUM) {
                     CopyOutAttn(attnOffset, curSingleV);
@@ -1128,6 +1131,7 @@ private:
     bool shouldStoreState_;
     bool useAddFoldReduce_;
     float beta_;
+    float betaCache_[MAX_MTP];
     float scale_;
     float lowerBound_;
     uint64_t blockIdx;

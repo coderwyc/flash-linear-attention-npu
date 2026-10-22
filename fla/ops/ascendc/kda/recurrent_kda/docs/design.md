@@ -1,5 +1,7 @@
 # RecurrentKda 设计方案
 
+方案设计规则版本：V2
+
 ## 1. 背景
 
 KDA recurrent 用于小步长 decode/MTP 场景，按 token 顺序更新 KDA 状态并生成输出。上游常用 API 支持
@@ -208,3 +210,25 @@ A2/A5 精度验证过程中修复以下问题：
 - state 最后两维必须为行主序稠密矩阵；slot/head 维可有间隔但不得重叠。
 - 显式 slot 模式要求所有活跃序列的写槽互不冲突，且 slot 值位于 state pool 容量范围内。
 - 后续若扩展长序列或更多 dtype，需要同步更新 op_host 校验、tiling、kernel、本地测试 case 和 API 文档。
+
+## 14. iter0007 性能优化：beta sigmoid 跨 V 复用
+
+### 14.1 依据与目标
+
+卡 4 profiling 显示 decode 为 Vector+Scalar、MTP 更偏 Vector。原实现每个 V 切片、每个 token 都重复执行 `LoadBeta`，每 head 共 R×T 次 sigmoid；beta 与 V 切片无关，存在重复计算。
+
+本方案只复用计算结果，不改变公开接口、数值顺序、vStep、stateOut、stateIn/Out 队列或跨 head 预取。
+
+### 14.2 实现设计
+
+- 每个 head 在进入 V 循环前，为当前 T 个 token 各执行一次原 `LoadBeta`（含原 `SigmoidScalar` 和 allow_neg_eigval），保存到最多 8 个 FP32 的本地缓存。
+- R 个 V 切片按 token 索引读取缓存，调用数由 R×T 降为 T。
+- 缓存最多占 32 B，不改变 UB 规划、GM/workspace 或其他输入输出缓冲区。
+- 每个 beta 仍由同一 `LoadBeta` 路径产生，保持逐位语义；T 的合法上限仍由 API 的 `<=8` 约束保证。
+
+### 14.3 验证与采用结论
+
+- GLM 13/13、ATK recurrent、FP32/BF16/FP16 定向 9/9、两个 100 轮确定性、56/56 指纹逐位一致。
+- recurrent 全矩阵：同会话 +7.116%，卡 4 锚点 +6.874%；decode +12.223%，MTP +5.569%。
+- 21 个 recurrent case 全部稳定且为正收益；全 56-case 总体 +2.342%。
+- conv_update 微秒级 case 经 50/100 launch 双轮复核，未形成稳定退化证据；详细数据见归档仓 `iterations/iter0007_recurrent_beta_cache/`。
