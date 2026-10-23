@@ -1,7 +1,5 @@
 # ChunkKdaFwdFinalize 设计
 
-方案设计规则版本：V2
-
 ## 阶段边界
 
 Prepare 已生成按 HV 展开的 `qg_scaled` 和 `Aqk`，FwdH 已生成
@@ -61,10 +59,7 @@ TilingKey 由 `GET_TPL_TILING_KEY(USE_AIV_INPUT_MOVER)` 生成；Kernel 全局
 
 | Stage | 核 | 本轮计算 | 阶段结果 |
 | --- | --- | --- | --- |
-| C0 | Cube | 先搬 Q/H 并以 `initC=true` 发射第一次 MMAD；随后搬 A/V，使其 GM→L1 与 QH MMAD 重叠，AV ready 后以 `initC=false` 将 `Aqk@v_new` 累加到同一 L0C | 一次 Fixpipe 以 `F322BF16` 转换并写出 `attn_out` |
-
-Arch22 的 C0 顺序为：Q/H ready 与既有 L0C free 后发射 QH，再搬 A/V 并等待其 MTE2 ready
-（含尾块填零），最后执行 AV 和 Fixpipe。L0C 与 L0A/L0B 的既有等待不变，QH→AV 的累加顺序不变。
+| C0 | Cube | MTE2 搬入四个输入；第一次 MMAD 以 `initC=true` 计算 `qg_scaled@h`；第二次以 `initC=false` 将 `Aqk@v_new` 直接累加到同一 L0C | 一次 Fixpipe 以 `F322BF16` 转换并写出 `attn_out` |
 
 `USE_AIV_INPUT_MOVER=true` 按一个 head 的两组依赖拆成下列流水。
 V0 发布 Q/H 后即可继续
