@@ -116,7 +116,8 @@ private:
     static constexpr uint32_t LOCAL0_BASE = 0;
     static constexpr uint32_t LOCAL1_BASE = LOCAL_SLOT_BYTES;
     static constexpr uint32_t STATE0_BASE = 64 * 1024;
-    static constexpr uint32_t STATE1_BASE = 96 * 1024;
+    static constexpr uint32_t STATE1_BASE = CompilePolicy::STATE_FP32 ? 128 * 1024 : 96 * 1024;
+    static constexpr uint32_t STATE_FP32_1_BASE = 128 * 1024;
     static constexpr uint32_t RAW_BASE = 0;
     static constexpr uint32_t CAST_BASE = 4 * 1024;
     static constexpr uint32_t CALC_BASE = 8 * 1024;
@@ -130,6 +131,13 @@ private:
     __aicore__ inline uint32_t LocalBase(uint32_t slot) const
     {
         return slot == 0 ? LOCAL0_BASE : LOCAL1_BASE;
+    }
+
+    __aicore__ inline AscendC::LocalTensor<float> StateFp32(uint32_t slot)
+    {
+        AscendC::LocalTensor<uint8_t> ub = ubBuf_.Get<uint8_t>();
+        const uint32_t base = slot == 0 ? STATE0_BASE : STATE_FP32_1_BASE;
+        return ub[base].template ReinterpretCast<float>();
     }
 
     __aicore__ inline uint32_t TileRows(uint32_t rows) const
@@ -513,19 +521,12 @@ private:
         d.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(args_.workspace + dByteOffset));
         AscendC::DataCopy(raw_[slot].template ReinterpretCast<float>(), d, TILE_ELEMENTS);
         if constexpr (CompilePolicy::STATE_FP32) {
-            AscendC::GlobalTensor<float> state;
-            uint64_t offset = 0;
             if (chunk.first && args_.tiling.useInitialState != 0) {
+                AscendC::GlobalTensor<float> state;
                 state.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(args_.initialState));
-                offset = FwdHStateOffset<STATE_V_FIRST>(
+                const uint64_t offset = FwdHStateOffset<STATE_V_FIRST>(
                     args_.tiling, unit.sequence.sequence, head.hv, 0, 0);
-            } else {
-                state.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(args_.workspace));
-                offset = args_.tiling.kDecayWorkspaceOffset / sizeof(float) +
-                    FwdHCoreSlotOffset(coreIdx_, head.roundHead, FWD_H_K * FWD_H_V);
-            }
-            if (!(chunk.first && args_.tiling.useInitialState == 0)) {
-                AscendC::DataCopy(calc_[slot], state[offset], TILE_ELEMENTS);
+                AscendC::DataCopy(StateFp32(slot), state[offset], FWD_H_K * FWD_H_V);
             }
         }
         if constexpr (CompilePolicy::GATE_MODE == FwdHGateMode::KEY_GK) {
@@ -552,22 +553,6 @@ private:
         d.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(args_.workspace + dByteOffset));
         AscendC::DataCopy(raw_[slot].template ReinterpretCast<float>(),
                           d[row * FWD_H_V], TILE_ELEMENTS);
-        if constexpr (CompilePolicy::STATE_FP32) {
-            AscendC::GlobalTensor<float> state;
-            if (chunk.first) {
-                state.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(args_.initialState));
-            } else {
-                state.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(args_.workspace));
-            }
-            if (!(chunk.first && args_.tiling.useInitialState == 0)) {
-                const uint64_t base = chunk.first
-                    ? FwdHStateOffset<STATE_V_FIRST>(
-                          args_.tiling, unit.sequence.sequence, head.hv, 0, 0)
-                    : args_.tiling.kDecayWorkspaceOffset / sizeof(float) +
-                        FwdHCoreSlotOffset(coreIdx_, head.roundHead, FWD_H_K * FWD_H_V);
-                AscendC::DataCopy(calc_[slot], state[base + row * FWD_H_V], TILE_ELEMENTS);
-            }
-        }
         AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot));
     }
 
@@ -581,23 +566,24 @@ private:
         if constexpr (WAIT_READY) {
             AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot));
         }
+        AscendC::LocalTensor<float> state = calc_[slot];
         if constexpr (CompilePolicy::STATE_FP32) {
+            state = StateFp32(slot)[row * FWD_H_V];
             if (chunk.first && args_.tiling.useInitialState == 0) {
-                AscendC::Duplicate(calc_[slot], 0.0f, TILE_ELEMENTS);
+                AscendC::Duplicate(state, 0.0f, TILE_ELEMENTS);
             }
-        }
-        if constexpr (!CompilePolicy::STATE_FP32) {
-            AscendC::Cast(calc_[slot], stateBf16_[slot][row * FWD_H_V],
+        } else {
+            AscendC::Cast(state, stateBf16_[slot][row * FWD_H_V],
                           AscendC::RoundMode::CAST_NONE, TILE_ELEMENTS);
         }
         AscendC::PipeBarrier<PIPE_V>();
         if constexpr (CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
             const float factor = ReadScalar(alpha_[slot], 0, slot);
-            AscendC::Muls(calc_[slot], calc_[slot], factor, TILE_ELEMENTS);
+            AscendC::Muls(state, state, factor, TILE_ELEMENTS);
         } else if constexpr (STATE_V_FIRST) {
             for (uint32_t localRow = 0; localRow < TILE_ROWS; ++localRow) {
-                AscendC::Mul(calc_[slot][localRow * FWD_H_V],
-                             calc_[slot][localRow * FWD_H_V], gateFp32_[slot], FWD_H_V);
+                AscendC::Mul(state[localRow * FWD_H_V],
+                             state[localRow * FWD_H_V], gateFp32_[slot], FWD_H_V);
             }
         } else {
             uint32_t dstShape[2] = {TILE_ROWS, FWD_H_V};
@@ -605,31 +591,26 @@ private:
             AscendC::Broadcast<float, 2, 1>(cast_[slot], gateFp32_[slot][row],
                                             dstShape, srcShape, share_[slot]);
             AscendC::PipeBarrier<PIPE_V>();
-            AscendC::Mul(calc_[slot], calc_[slot], cast_[slot], TILE_ELEMENTS);
+            AscendC::Mul(state, state, cast_[slot], TILE_ELEMENTS);
         }
         AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Add(calc_[slot], calc_[slot],
+        AscendC::Add(state, state,
                      raw_[slot].template ReinterpretCast<float>(), TILE_ELEMENTS);
         AscendC::PipeBarrier<PIPE_V>();
         if constexpr (CompilePolicy::STATE_FP32) {
-            AscendC::GlobalTensor<float> state;
-            state.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(args_.workspace));
-            const uint64_t stateOffset = args_.tiling.kDecayWorkspaceOffset / sizeof(float) +
-                FwdHCoreSlotOffset(coreIdx_, head.roundHead, FWD_H_K * FWD_H_V) + row * FWD_H_V;
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
-            AscendC::DataCopy(state[stateOffset], calc_[slot], TILE_ELEMENTS);
             if constexpr (!WRITE_H) {
                 if (args_.tiling.storeFinalState != 0) {
                     AscendC::GlobalTensor<float> finalState;
                     finalState.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(args_.finalState));
                     const uint64_t finalOffset = FwdHStateOffset<STATE_V_FIRST>(
                         args_.tiling, unit.sequence.sequence, head.hv, 0, 0) + row * FWD_H_V;
-                    AscendC::DataCopy(finalState[finalOffset], calc_[slot], TILE_ELEMENTS);
+                    AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
+                    AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
+                    AscendC::DataCopy(finalState[finalOffset], state, TILE_ELEMENTS);
                 }
             }
         } else {
-            AscendC::Cast(stateBf16_[slot][row * FWD_H_V], calc_[slot],
+            AscendC::Cast(stateBf16_[slot][row * FWD_H_V], state,
                           AscendC::RoundMode::CAST_RINT, TILE_ELEMENTS);
             AscendC::PipeBarrier<PIPE_V>();
             if constexpr (!WRITE_H) {
@@ -640,7 +621,7 @@ private:
             }
         }
         if constexpr (WRITE_H) {
-            AscendC::Cast(io_[slot], calc_[slot], AscendC::RoundMode::CAST_RINT, TILE_ELEMENTS);
+            AscendC::Cast(io_[slot], state, AscendC::RoundMode::CAST_RINT, TILE_ELEMENTS);
             AscendC::GlobalTensor<bfloat16_t> h;
             h.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.h));
             const FwdHChunkSpan next = FwdHBuildChunk(unit.sequence, chunk.chunk + 1);

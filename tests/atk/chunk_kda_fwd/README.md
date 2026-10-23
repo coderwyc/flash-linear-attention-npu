@@ -54,3 +54,31 @@ bash tests/atk/run_test_cpu.sh -op=chunk_kda_fwd -npu_device_id=0 -scope=determi
 ```
 
 性能、确定性、mssanitizer 和用例生成均通过统一脚本的对应 `-scope` 执行。
+
+## iter0010：Arch22 FP32 state UB 常驻验收记录
+
+- 被测实现：`arch22/chunk_fwd_h_vec.h` 的 FP32 rolling state UB 常驻，候选 patch 与已测试 wheel
+  `26.9.1+iter.10.devfe8af4a` 完全一致。
+- 标杆与标准：沿用本文 CPU FP64 golden 和 `mixed_tolerance_bm`，未修改输入生成、容差或固定种子。
+- 910B4 卡 4：GLM 13/13；ATK 48 个中 42 个通过，失败仅为既有 `{254,255,262,263,270,271}`；
+  直接 `chunk_fwd_h` GDN 2/2；initial/final/state_layout/varlen 差分 5/5 且全部 maxdiff=0。
+- ATK determinism=100、GLM fused/V2 各 100 轮均通过；56/56 指纹逐位一致。mssanitizer 沿用用户
+  既有豁免，不记通过。
+
+性能使用卡 4 同会话 baseline/candidate 两轮、预热 10、20 launch median。整算子 geomean 为
++0.904585%（会话）/+1.020074%（锚点），**未达到原定 2% 目标**；用户于 2026-10-23 明确接受
+整算子正收益即可，批准合入该阈值例外。ChunkFwdH kernel geomean 为 +4.143740%/+4.075875%。
+
+| case | 路径 | baseline µs | candidate run1/run2 µs | speedup | 用户裁决 |
+| --- | --- | ---: | ---: | ---: | --- |
+| T512 | fused | 956.819 | 937.149 / 937.999 | +2.056% | 接受 |
+| T1024 | fused | 1851.467 | 1854.417 / 1841.057 | -0.159% | 接受 |
+| T2048 | fused | 3648.983 | 3637.683 / 3653.293 | +0.310% | 接受 |
+| T4096 | V2 | 5994.350 | 5935.719 / 5939.629 | +0.978% | 接受 |
+| T8192 | V2 | 10870.277 | 10769.305 / 10765.246 | +0.929% | 接受 |
+| T16384 | V2 | 20651.903 | 20417.668 / 20442.569 | +1.134% | 接受 |
+| T32768 | V2 | 41236.066 | 40818.146 / 40803.285 | +1.013% | 接受 |
+
+所有 chunk case 两轮 median 偏差均小于 1%。原定“整算子 geomean ≥2%”总体目标未达成，
+但整算子两种对比口径均为正收益，且无稳定 case 劣化超过 1%，故按用户明确决定接受。
+T4096/T16384 的 state UB↔GM 流量减少 508/2044 MiB，MTE3 指令约减少 33%。

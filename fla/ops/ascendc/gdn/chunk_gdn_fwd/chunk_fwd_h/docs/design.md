@@ -1,5 +1,7 @@
 # ChunkFwdH 设计
 
+方案设计规则版本：V2
+
 ## 1. 目标与边界
 
 `ChunkFwdH` 是独立的 Ascend C 算子，符号为 `ChunkFwdH`、`aclnnChunkFwdH` 和
@@ -99,6 +101,9 @@ right 槽分别清零后再覆盖有效数据，Cube K 取 `AlignUp(valid_tokens
 
 AIV 用 FP32 算术执行 `R_next=decay*R+D`，按 StateT 保存 BF16 或 FP32 rolling state，并按需
 写下一 chunk 的 H 或 final_state。A5 使用独立 RegBase VF，不调用 A2/A3 向量实现。
+A2/A3 的 FP32 state 按 local slot 常驻 UB：首块从 initial_state 读取或逐行清零，逐 8 行执行
+原有 zero-init、decay、加 D 和 Cast；中间 chunk 不再读写 GM rolling-state workspace，末块按原
+粒度写 final_state。BF16 state 路径不变。
 
 ## 5. 存储布局
 
@@ -125,8 +130,18 @@ state 分别按逻辑 local slot 0/1 绑定，并在整个 chunk 循环内常驻
 才初始化两份 FP32 state。存在 FP32 initial state 时先在 `[64,192) KiB` 完成 S-1 转换，
 Stage1 的 `ZERO_STATE=false`，不会访问该 BF16 地址别名。
 
-A5 的 BF16 state 路径维持两个原始 local slot。A2/A3 使用两个 32 KiB tile local slot 和
-两个 32 KiB BF16 state slot，P/D 使用每核每 round-head 独立的 GM scratch。
+A5 的 BF16 state 路径维持两个原始 local slot。A2/A3 保留两个 32 KiB 数据槽，每个 AIV 的
+192 KiB UB 按下表使用；P/D 仍使用每核每 round-head 独立的 GM scratch。
+
+| 地址范围 | 用途与生命周期 |
+| --- | --- |
+| `[0,32)` / `[32,64) KiB` | local slot 0/1 的 raw/cast/calc/io/right/gate，保持原映射 |
+| `[64,128) KiB` | local slot 0 的 FP32 state；首块初始化，chunk 间保留，下一 work unit 重新初始化 |
+| `[128,192) KiB` | local slot 1 的 FP32 state；生命周期同上 |
+
+A2/A3 的 BF16 state 仍位于 `[64,96)`、`[96,128)` KiB。FP32 且无初态时，slot 0/1 的临时
+BF16 H0 分别复用 `[64,96)`、`[128,160)` KiB，即各自尚未启用的 state 低半区；H0 MTE3 完成
+后才允许 Stage3 覆盖。FP32 有初态时不产生该别名。
 
 A5 的 `gk` 路径在 `state_v_first=true` 时，物理 state 为 `[V,K]`，所有 V 行使用
 同一条 128 维 `E(gk_last)`。Stage3 在行循环前按原有指数公式计算一次，保存在一对
@@ -168,6 +183,11 @@ scratch 链分别回收，不能用互斥分支漏掉其中一条。
 使用 `PIPE_S` 作为 scalar/control gate；下一 unit 的 kg/H/W MTE2 因而不能越过 ACK，
 不会与上一 unit 的未完成写回交叠。A2/A3 用 mode2 collective 完成同等的收口。
 
+A2/A3 的 UB FP32 state 不新增事件或改变 ID。首 tile 的 `MTE2_V` ready 同时覆盖 D 与必要的
+initial-state 读取；后续 state 只有 Vector 生产者，不等待不存在的 MTE2 credit。H/final_state
+仍由 `V_MTE3` 下发，`MTE3_MTE2` free 保证最后读取完成后才复用数据槽或进入下一 work unit。
+临时零 H0 的 MTE3 free 必须先于对应 state bank 的首次 Vector 写入。
+
 Host 将 `(sequence, value_head)` 展平为连续 head task。设有效 sequence 数为 `N`、物理 AIC
 核数为 `C`，则 `totalHeadTasks=N*HV`、`headsPerCore=ceil(totalHeadTasks/C)`，实际启动核数为
 `blockDim=ceil(totalHeadTasks/headsPerCore)`。第 `coreIdx` 个 AIC 处理连续区间
@@ -205,7 +225,7 @@ head round 的展开数组。kernel 在进入 chunk 循环前，按 `kNumHead/vN
 | `tokenBatch` | varlen 的 sequence 数；dense 固定为 1 |
 | `vWorkspaceOffset` | A2/A3 P 的 GM scratch，按 FP32 slot stride 预留 `[blockDim,4,64,128]`；实际元素为 PType |
 | `vUpdateWorkspaceOffset` | Stage1 BF16 right 的 GM workspace，形状为 `[blockDim,4,64,128]` |
-| `kDecayWorkspaceOffset` | FP32 rolling state 的 GM workspace，形状为 `[blockDim,4,128,128]`；A5 使用每 AIV 两份常驻 state，不访问该段 |
+| `kDecayWorkspaceOffset` | 为统一布局保留的 FP32 rolling-state workspace，形状为 `[blockDim,4,128,128]`；A2/A3/A5 的 FP32 state 均在 UB 常驻，不访问该段 |
 | `hWorkspaceOffset` | A2/A3 D 的 FP32 GM scratch，形状为 `[blockDim,4,128,128]` |
 
 workspace 的 core 维使用实际 `blockDim`，各段按 512 Byte 对齐，并在 CANN lib-api workspace
@@ -236,3 +256,10 @@ state dtype 的模板选择保持运行语义优先级：存在 `initial_state` 
 代码不维护手写数值 key，也不在 kernel 内使用 `TILING_KEY_IS` 做二次分派。TilingKey 数值由
 目标 CANN 根据模板声明编码，只用于 host、binary metadata 和 runtime 之间的选择闭环，不作为
 公开接口或跨版本稳定语义。
+
+## 10. iter0010 采用决定
+
+采用本文件所述 Arch22 FP32 state UB 常驻实现。卡 4 同会话/锚点的 ChunkFwdH geomean 分别为
++4.143740%/+4.075875%；`chunk_kda_fwd` 整算子为 +0.904585%/+1.020074%，未达到原定 2% 阈值。
+2026-10-23 用户明确接受整算子正收益即可，批准在该阈值例外下合入。原始未达标数据、先前回退和
+精度证据保留在归档仓，不将本结果表述为达到 2%。
