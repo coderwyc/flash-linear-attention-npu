@@ -70,6 +70,10 @@ h_next = exp2(gk_last) * h_prev + kg^T @ v_new
 arch35 路径复用与 `ChunkGatedDeltaRuleFwdH` 相同的数学实现；其他场景在 `ChunkKdaFwd` 内嵌
 共享 FwdH 实现。独立 GDN L0 原型继续保留给其他调用方，key-wise `gk` 固定使用 `exp2`。
 
+iter0020 将 C1/C2 MMAD 写出后的 `PipeBarrier<PIPE_ALL>` 收窄为 `PipeBarrier<PIPE_FIX>`。
+`finalWaitFlags()` 继续等待输入搬运、M/MTE1 和 FIX/M 依赖，随后由 `CrossCoreSetFlag<PIPE_FIX>`
+通知 AIV；事件数量、地址、计算及写出顺序不变。
+
 ### Finalize
 
 只读取 `qg_scaled/Aqk/v_new/h`，计算：
