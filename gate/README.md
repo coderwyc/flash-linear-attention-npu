@@ -74,9 +74,13 @@ csv 结构 `<kernel>/<launch_idx>/OpBasicInfo_*.csv`，每行一次 launch 的
 python3 gate/glm_determinism/determinism_check.py --case <id> --loops 100 --device 2
 ```
 
-每轮从 CPU 主副本重新拷贝输入（inplace 算子输入逐位相同），输出与第 0 轮
-逐位比对（NaN 掩码不一致判负，语义同 ATK `compare_torch_data`）。chunk_kda_fwd
-走 ATK `-scope=determinism`（`DC_LOOP_NUMS=100`），其余算子用本脚本。
+输出与第 0 轮逐位比对（NaN 掩码不一致判负，语义同 ATK `compare_torch_data`），
+轮数和比较范围不因输入复用而改变。`bench_chunk_kda_fwd` 固定 `initial_state=None`，
+输入只读，默认仅对它复用设备输入，并在循环结束后逐位检查设备输入仍等于 CPU 主副本；
+其余算子因原地改写 state，仍每轮重新拷贝，不能用 `--input-mode=reuse` 绕过重建。
+可用 `--input-mode=recopy` 执行原行为，用 `--save-baseline PATH` 保存第 0 轮完整输出做跨模式 A/B。
+同一设备上的输出先按原 NaN 掩码和全元素等值规则判等，不抽样、不省略输出；发现分歧仍回传完整张量并走原 CPU 诊断。
+chunk_kda_fwd 另走 ATK `-scope=determinism`（`DC_LOOP_NUMS=100`），其余算子用本脚本。
 
 ## 单 case 手动跑
 

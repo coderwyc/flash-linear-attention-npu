@@ -103,6 +103,49 @@ def _resolve_run_package_lib(run_package: Path) -> Path | None:
             return extracted
 
 
+def _resolve_run_package_kernel(run_package: Path) -> Path | None:
+    """Extract a run package and return a stable copy of its kernel directory."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not run_package.exists():
+        print(f"[WARN] run package not found: {run_package}", file=sys.stderr)
+        return None
+    with tempfile.TemporaryDirectory(prefix="fla-npu-run-extract-") as tmp:
+        try:
+            subprocess.run(
+                [str(run_package), f"--extract={tmp}", "--noexec"],
+                check=True,
+                capture_output=True,
+                timeout=300,
+            )
+        except subprocess.CalledProcessError as exc:
+            print(
+                f"[WARN] failed to extract run package {run_package} "
+                f"(exit {exc.returncode}):\n{exc.stderr.decode(errors='replace')[-500:]}",
+                file=sys.stderr,
+            )
+            return None
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            print(f"[WARN] failed to extract run package {run_package}: {exc}", file=sys.stderr)
+            return None
+        extracted = (
+            Path(tmp) / "packages" / "vendors" / "fla_npu_transformer"
+            / "op_impl" / "ai_core" / "tbe" / "kernel"
+        )
+        if not extracted.is_dir():
+            return None
+        stable = run_package.parent / f".{run_package.name}.kernel"
+        try:
+            shutil.rmtree(stable, ignore_errors=True)
+            shutil.copytree(extracted, stable)
+            return stable
+        except OSError as exc:
+            print(f"[WARN] failed to preserve extracted kernels: {exc}", file=sys.stderr)
+            return None
+
+
 def _find_built_lib(repo_root: Path, built_lib: str | None, run_package: str | None) -> Path | None:
     if run_package:
         return _resolve_run_package_lib(Path(run_package))
@@ -246,7 +289,8 @@ def _collect_kernel_objects(root: Path) -> dict[str, str]:
 MAX_KERNEL_DIFF_PRINT = 20
 
 
-def _check_kernel_o(repo_root: Path, built_kernel: str | None = None) -> bool:
+def _check_kernel_o(repo_root: Path, built_kernel: str | None = None,
+                    run_package: str | None = None) -> bool:
     """Compare the runtime embedded OPP kernel ``.o`` files with the freshly built ones.
 
     Kernel ``.o`` files are what actually run on the NPU and are not part of
@@ -259,22 +303,31 @@ def _check_kernel_o(repo_root: Path, built_kernel: str | None = None) -> bool:
         print("[WARN] runtime OPP kernel dir not found; kernel .o comparison skipped.")
         return True
 
-    built_root = (
-        Path(built_kernel).resolve()
-        if built_kernel
-        else repo_root
-        / "build"
-        / "lib"
-        / "fla_npu"
-        / "opp"
-        / "vendors"
-        / "fla_npu_transformer"
-        / "op_impl"
-        / "ai_core"
-        / "tbe"
-        / "kernel"
-    )
+    if run_package:
+        built_root = _resolve_run_package_kernel(Path(run_package))
+        if built_root is None:
+            print(f"[FAIL] no kernel directory found in run package: {run_package}")
+            return False
+    else:
+        built_root = (
+            Path(built_kernel).resolve()
+            if built_kernel
+            else repo_root
+            / "build"
+            / "lib"
+            / "fla_npu"
+            / "opp"
+            / "vendors"
+            / "fla_npu_transformer"
+            / "op_impl"
+            / "ai_core"
+            / "tbe"
+            / "kernel"
+        )
     if not built_root.is_dir():
+        if built_kernel:
+            print(f"[FAIL] explicitly selected kernel dir not found: {built_root}")
+            return False
         print(f"[WARN] freshly built kernel dir not found: {built_root}; kernel .o comparison skipped.")
         return True
 
@@ -377,7 +430,7 @@ def main() -> int:
     parser.add_argument(
         "--run-package",
         default=None,
-        help="Path to a freshly built fla_npu_linux-*.run package; its libcust_opapi.so is extracted for comparison.",
+        help="Path to a freshly built fla_npu_linux-*.run package; its libcust_opapi.so and kernel .o files are extracted for comparison.",
     )
     parser.add_argument(
         "--python",
@@ -402,7 +455,7 @@ def main() -> int:
 
     results = [_check_opp_lib(repo_root, args.built_lib, args.run_package)]
     if not args.no_kernel:
-        results.append(_check_kernel_o(repo_root, args.built_kernel))
+        results.append(_check_kernel_o(repo_root, args.built_kernel, args.run_package))
     if args.python:
         results.append(_check_python_wrapper(repo_root))
 
