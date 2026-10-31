@@ -362,16 +362,19 @@ public:
             uint32_t subBlockNum = AscendC::GetSubBlockNum();
             uint32_t coreIdx = AscendC::GetBlockIdx() / subBlockNum;
             uint32_t coreNum = AscendC::GetBlockNum();
+            uint32_t vBlockCount = vecBlockScheduler.vBlockCount;
+            uint32_t vBlockSize = vecBlockScheduler.vBlockSize;
+            uint32_t headTaskCount = vNumHead * vBlockCount;
             uint32_t taskCount =
-                (isVariedLen ? vecBlockScheduler.tokenBatch : shapeBatch) * vNumHead;
+                (isVariedLen ? vecBlockScheduler.tokenBatch : shapeBatch) * headTaskCount;
             uint32_t tasksPerCore = 1;
             uint32_t taskStride = coreNum * tasksPerCore;
             uint32_t rowsPerSubBlock = (kHeadDim + subBlockNum - 1) / subBlockNum;
             uint32_t rowBegin = subBlockIdx * rowsPerSubBlock;
             uint32_t rowEnd = Min(rowBegin + rowsPerSubBlock, kHeadDim);
-            uint32_t hRowsPerTile = (32 * 1024) / (vHeadDim * sizeof(ElementH));
+            uint32_t hRowsPerTile = (32 * 1024) / (vBlockSize * sizeof(ElementH));
             uint32_t stateRowsPerTile =
-                (64 * 1024) / (vHeadDim * sizeof(ElementInitialState));
+                (64 * 1024) / (vBlockSize * sizeof(ElementInitialState));
             uint32_t rowsPerTile = Min(hRowsPerTile, stateRowsPerTile);
             uint32_t totalChunks =
                 isVariedLen ? vecBlockScheduler.totalChunks : ((seqlen + chunkSize - 1) / chunkSize);
@@ -390,18 +393,21 @@ public:
             for (uint32_t slot = 0; slot < tasksPerCore; ++slot) {
                 for (uint32_t taskIdx = coreIdx * tasksPerCore + slot;
                      taskIdx < taskCount; taskIdx += taskStride) {
-                    uint32_t batchIdx = taskIdx / vNumHead;
-                    uint32_t vHeadIdx = taskIdx % vNumHead;
+                    uint32_t batchIdx = taskIdx / headTaskCount;
+                    uint32_t headTaskIdx = taskIdx % headTaskCount;
+                    uint32_t vHeadIdx = headTaskIdx / vBlockCount;
+                    uint32_t vBlockOffset = (headTaskIdx % vBlockCount) * vBlockSize;
                     uint32_t chunkOffset =
                         isVariedLen ? vecBlockScheduler.GetVarlenChunkOffset(batchIdx) : 0;
                     uint32_t shapeBatchIdx = isVariedLen ? 0 : batchIdx;
                     uint32_t hBaseOffset =
                         (shapeBatchIdx * vNumHead * totalChunks + vHeadIdx * totalChunks + chunkOffset) *
-                        stateBlockSize;
-                    uint32_t initialStateBaseOffset = taskIdx * stateBlockSize;
+                        stateBlockSize + vBlockOffset;
+                    uint32_t initialStateBaseOffset =
+                        (batchIdx * vNumHead + vHeadIdx) * stateBlockSize + vBlockOffset;
                     for (uint32_t rowOffset = rowBegin; rowOffset < rowEnd; rowOffset += rowsPerTile) {
                         uint32_t rowsThisTile = Min(rowsPerTile, rowEnd - rowOffset);
-                        uint32_t stateTileElems = rowsThisTile * vHeadDim;
+                        uint32_t stateTileElems = rowsThisTile * vBlockSize;
                         uint32_t hOffset = hBaseOffset + rowOffset * vHeadDim;
                         AscendC::LocalTensor<ElementInitialState> stateUbTensor =
                             pingpongFlag ? stateUbTensorPing : stateUbTensorPong;
