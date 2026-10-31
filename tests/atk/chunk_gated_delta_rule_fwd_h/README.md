@@ -44,3 +44,11 @@ bash tests/atk/run_test_cpu.sh -op=chunk_gated_delta_rule_fwd_h -scope=gen_cases
 ```
 
 `gen_cases` 默认传入 `-dt 100 -en 0`。所有新增工程的 marker dtype 都保留两路生成入口，生成器会把不支持 FP16 的算子改回合法 BF16 用例。
+
+## iter0022：通用 FwdH V 维切半验收记录
+
+- 代码 commit `4c0bca7c`：dense、V128、chunk=64、完整多 chunk 的通用实现按
+  `(batch,head,vHalf)` 调度，每单位 V=64；preload、V256、varlen 和其他实现保持原路径。
+- 0 卡完整 GDN 精度 **200/200 通过**，覆盖 noGVA/GVA、dtype、initial/final state、
+  preload、V256 和 varlen。结果见 `atk_chunk_gated_delta_rule_fwd_h_reports_2026-10-31-03-01-40.xlsx`。
+- 完整 KDA、确定性、指纹与两轮性能证据见归档仓 `iterations/iter0022_fwdh_vhalf/`。

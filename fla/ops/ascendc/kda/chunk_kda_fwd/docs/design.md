@@ -74,6 +74,11 @@ iter0020 将 C1/C2 MMAD 写出后的 `PipeBarrier<PIPE_ALL>` 收窄为 `PipeBarr
 `finalWaitFlags()` 继续等待输入搬运、M/MTE1 和 FIX/M 依赖，随后由 `CrossCoreSetFlag<PIPE_FIX>`
 通知 AIV；事件数量、地址、计算及写出顺序不变。
 
+iter0022 在 dense、V128、chunk=64、完整多 chunk 的通用 FwdH 中，将调度单位改为
+`(batch, head, vHalf)`，每单位处理 V=64。AIC/AIV 使用相同映射，H/state/UV 按真实 V 偏移寻址，
+hWork/vWork 使用半 V 行 stride；每单位仍按 C1→V1→C2→V2 递推并保留原同步闭环。
+preload、V256、varlen、单 chunk、其它 chunk size 和 arch22/arch35 路径保持原实现。
+
 ### Finalize
 
 只读取 `qg_scaled/Aqk/v_new/h`，计算：
