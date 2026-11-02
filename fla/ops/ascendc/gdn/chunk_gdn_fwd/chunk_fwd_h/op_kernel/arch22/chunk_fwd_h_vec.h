@@ -396,17 +396,13 @@ private:
         AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
         AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
         AscendC::DataCopy(vNew[UOffset(unit, chunk, head, row)], io_[slot], elements);
-        if constexpr (WRITE_RIGHT) {
+        if constexpr (WRITE_RIGHT && CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
             const uint64_t rightOffset = args_.tiling.vUpdateWorkspaceOffset / sizeof(bfloat16_t) +
                 FwdHCoreSlotOffset(coreIdx_, head.roundHead, FWD_H_CHUNK * FWD_H_V) +
                 row * FWD_H_V;
             AscendC::GlobalTensor<bfloat16_t> rightGm;
             rightGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.workspace));
-            if constexpr (CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
-                AscendC::DataCopy(rightGm[rightOffset], right_[slot], elements);
-            } else {
-                AscendC::DataCopy(rightGm[rightOffset], io_[slot], elements);
-            }
+            AscendC::DataCopy(rightGm[rightOffset], right_[slot], elements);
         }
         AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
     }
