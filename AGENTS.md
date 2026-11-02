@@ -22,6 +22,14 @@
 | 修改 PR、分支、CODEOWNERS 或 CI 规则 | `docs/repository-rules.md`、`.github/pull_request_template.md` 和现有 workflow |
 | 修改 Triton 算子 | 当前 Triton 实现、导出入口、对应测试和 README，并采用 Triton 对应的实现约束 |
 
+## 性能优化证据链
+
+- 每轮先记录 accepted、最新上游及镜像覆盖，分解目标 kernel、路径和核间负载；未完成对照不得声称没有同类实现。
+- 先分析数据流、dtype、地址、字节数和 buffer 生命周期，再选择优化机制；profiling 只证明其观测范围内的现象，不能替代实现正确性证明。
+- 上游组合实现只作为候选机制地图，仍按单变量拆解验证；局部失败不得扩大为同类方向全部无效。
+- BF16、驻留和预载必须先评审数值语义、资源容量及 ready/free 闭环，精度先于性能。
+- 具体规则见 `docs/agents/03-方案设计.md` 的“证据驱动的性能优化经验”。
+
 前一阶段的结论发生变化时，从最早受影响的阶段重新执行后续阶段。
 
 目录索引、阶段输入输出和按任务阅读顺序见 `docs/agents/README.md`。
