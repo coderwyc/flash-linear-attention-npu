@@ -671,26 +671,38 @@ private:
     __aicore__ inline void SolveLeafRightLooking(
         AscendC::LocalTensor<float> x, AscendC::LocalTensor<float> lkk,
         AscendC::LocalTensor<uint32_t> coeffOffset,
-        AscendC::LocalTensor<float> coeffTile,
+        AscendC::LocalTensor<float> coeffTile0,
+        AscendC::LocalTensor<float> coeffTile1,
         AscendC::LocalTensor<float> prod, uint32_t leafRows, uint32_t lkkBase,
         uint32_t rowStride)
     {
         constexpr uint32_t kLeaf = 32;
         constexpr uint8_t kLeafRepStride =
             static_cast<uint8_t>(kLeaf * sizeof(float) / 32);
+        if (leafRows < 2) {
+            return;
+        }
+        AscendC::LocalTensor<float> coeffTiles[2] = {coeffTile0, coeffTile1};
+        AscendC::Gather(coeffTiles[0], lkk, coeffOffset,
+                        static_cast<uint32_t>(lkkBase * sizeof(float)),
+                        (leafRows - 1) * kLeaf);
+        AscendC::PipeBarrier<PIPE_V>();
         for (uint32_t k = 0; k + 1 < leafRows; ++k) {
             const uint32_t rows = leafRows - k - 1;
-            // (k+1+j)*rowStride + k = (lkkBase + (rowStride+1)*k) + rowStride*(j+1)
-            const uint32_t baseElems = lkkBase + (rowStride + 1) * k;
-            AscendC::Gather(coeffTile, lkk, coeffOffset,
-                            static_cast<uint32_t>(baseElems * sizeof(float)),
-                            rows * kLeaf);
-            AscendC::PipeBarrier<PIPE_V>();
             // src0 用 repStride=0 反复读取 X[k,:]，src1 是逐行不同的系数，
             // dst 是 k 以下各行。
-            AscendC::Mul(prod, x[k * kLeaf], coeffTile, kLeaf,
+            AscendC::Mul(prod, x[k * kLeaf], coeffTiles[k & 1], kLeaf,
                          static_cast<uint8_t>(rows),
                          {1, 1, 1, kLeafRepStride, 0, kLeafRepStride});
+            if (k + 2 < leafRows) {
+                const uint32_t nextK = k + 1;
+                const uint32_t nextRows = leafRows - nextK - 1;
+                const uint32_t nextBaseElems =
+                    lkkBase + (rowStride + 1) * nextK;
+                AscendC::Gather(coeffTiles[nextK & 1], lkk, coeffOffset,
+                                static_cast<uint32_t>(nextBaseElems * sizeof(float)),
+                                nextRows * kLeaf);
+            }
             AscendC::PipeBarrier<PIPE_V>();
             AscendC::Sub(x[(k + 1) * kLeaf], x[(k + 1) * kLeaf], prod,
                          static_cast<int32_t>(rows * kLeaf));
@@ -1192,12 +1204,13 @@ private:
                       coeffCount);
         AscendC::PipeBarrier<PIPE_V>();
         auto coeffOffset = coeffOffsetInt.template ReinterpretCast<uint32_t>();
-        auto coeffTile = raw;
+        auto coeffTile0 = raw;
+        auto coeffTile1 = raw[1024];
         auto prodTile = raw[2048];
-        SolveLeafRightLooking(x0, lkk, coeffOffset, coeffTile, prodTile,
-                              topRows, 0, Shape::kChunkRows);
-        SolveLeafRightLooking(x1, lkk, coeffOffset, coeffTile, prodTile,
-                              bottomRows, 32 * Shape::kChunkRows + 32,
+        SolveLeafRightLooking(x0, lkk, coeffOffset, coeffTile0, coeffTile1,
+                              prodTile, topRows, 0, Shape::kChunkRows);
+        SolveLeafRightLooking(x1, lkk, coeffOffset, coeffTile0, coeffTile1,
+                              prodTile, bottomRows, 32 * Shape::kChunkRows + 32,
                               Shape::kChunkRows);
         // B 已在解包 rawAkk 时直接写入；其余行保持零。
         AscendC::PipeBarrier<PIPE_V>();
