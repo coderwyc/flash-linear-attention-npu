@@ -655,6 +655,8 @@ private:
             wMmad.cmatrixSource = false;
             wMmad.unitFlag = 0;
             AscendC::Mmad(l0C, l0A, l0BForW, wMmad);
+            auto l0AForU = l0ABuf_.Get<bfloat16_t>()[
+                Shape::kChunkRows * Shape::kChunkRows];
             auto l0BForU = l0BBuf_.Get<bfloat16_t>()[
                 Shape::kBf16MatrixBytes / sizeof(bfloat16_t)];
             for (uint32_t rowFractal = 0; rowFractal < mFractals;
@@ -663,6 +665,9 @@ private:
                     l0BForU[rowFractal * (Shape::kHeadDim / 16) *
                             kBf16FractalElements],
                     vBetaL1[rowFractal * kBf16FractalElements], loadW);
+                AscendC::LoadData(
+                    l0AForU[rowFractal * mFractals * kBf16FractalElements],
+                    akkL1[rowFractal * kBf16FractalElements], loadA);
             }
             AscendC::SetFlag<AscendC::HardEvent::M_MTE1>(mToMte1_);
             AscendC::SetFlag<AscendC::HardEvent::M_FIX>(mToFix_);
@@ -675,14 +680,8 @@ private:
                 wGm_[outputOffset], l0C, wFix);
             AscendC::SetFlag<AscendC::HardEvent::FIX_M>(fixToM_);
 
-            // U = Akk @ V_beta；Akk 等待 W reader 退休，V/A 共同等待 MTE1。
+            // U = Akk @ V_beta；V/A 在 W MMAD 后预载到独立 bank，保留事件闭合。
             AscendC::WaitFlag<AscendC::HardEvent::M_MTE1>(mToMte1_);
-            for (uint32_t rowFractal = 0; rowFractal < mFractals;
-                 ++rowFractal) {
-                AscendC::LoadData(
-                    l0A[rowFractal * mFractals * kBf16FractalElements],
-                    akkL1[rowFractal * kBf16FractalElements], loadA);
-            }
             AscendC::SetFlag<AscendC::HardEvent::MTE1_M>(mte1ToM_);
             AscendC::WaitFlag<AscendC::HardEvent::MTE1_M>(mte1ToM_);
             AscendC::WaitFlag<AscendC::HardEvent::FIX_M>(fixToM_);
@@ -693,7 +692,7 @@ private:
             uMmad.cmatrixInitVal = true;
             uMmad.cmatrixSource = false;
             uMmad.unitFlag = 0;
-            AscendC::Mmad(l0C, l0A, l0BForU, uMmad);
+            AscendC::Mmad(l0C, l0AForU, l0BForU, uMmad);
             AscendC::SetFlag<AscendC::HardEvent::M_MTE1>(mToMte1_);
             AscendC::SetFlag<AscendC::HardEvent::M_FIX>(mToFix_);
             AscendC::WaitFlag<AscendC::HardEvent::M_FIX>(mToFix_);
