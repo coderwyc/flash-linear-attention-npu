@@ -659,12 +659,24 @@ private:
                 Shape::kChunkRows * Shape::kChunkRows];
             auto l0BForU = l0BBuf_.Get<bfloat16_t>()[
                 Shape::kBf16MatrixBytes / sizeof(bfloat16_t)];
+            AscendC::LoadData3DParamsV2<bfloat16_t> loadV3D{};
+            loadV3D.l1H = 1;
+            loadV3D.l1W = m;
+            loadV3D.channelSize = Shape::kHeadDim;
+            loadV3D.kExtension = Shape::kHeadDim;
+            loadV3D.mExtension = m;
+            loadV3D.kStartPt = 0;
+            loadV3D.mStartPt = 0;
+            loadV3D.strideW = 1;
+            loadV3D.strideH = 1;
+            loadV3D.filterW = 1;
+            loadV3D.filterH = 1;
+            loadV3D.dilationFilterW = 1;
+            loadV3D.dilationFilterH = 1;
+            // L0B 自动转置；一次 3D 调用装载完整 V_beta。
+            AscendC::LoadData(l0BForU, vBetaL1, loadV3D);
             for (uint32_t rowFractal = 0; rowFractal < mFractals;
                  ++rowFractal) {
-                AscendC::LoadData(
-                    l0BForU[rowFractal * (Shape::kHeadDim / 16) *
-                            kBf16FractalElements],
-                    vBetaL1[rowFractal * kBf16FractalElements], loadW);
                 AscendC::LoadData(
                     l0AForU[rowFractal * mFractals * kBf16FractalElements],
                     akkL1[rowFractal * kBf16FractalElements], loadA);
