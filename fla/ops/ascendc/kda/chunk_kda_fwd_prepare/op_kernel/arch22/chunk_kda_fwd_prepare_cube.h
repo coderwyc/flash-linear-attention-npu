@@ -360,24 +360,26 @@ private:
         auto l0B = l0BBuf_.Get<float>();
         auto l0C = l0CBuf_.Get<float>();
         AscendC::WaitFlag<AscendC::HardEvent::M_MTE1>(mToMte1_);
-        constexpr uint32_t kFp32FractalElements = 16 * 8;
-        constexpr uint32_t kFp32RowFractals = 2;
-        constexpr uint32_t kFp32ColumnFractals = 4;
-        AscendC::LoadData2DParams loadA{};
-        loadA.startIndex = 0;
-        loadA.repeatTimes = kFp32ColumnFractals;
-        loadA.srcStride = kFp32RowFractals;
-        loadA.dstGap = 0;
-        loadA.ifTranspose = false;
-        loadA.sid = 0;
-        loadA.addrMode = 0;
-        for (uint32_t rowFractal = 0; rowFractal < kFp32RowFractals;
-             ++rowFractal) {
-            AscendC::LoadData(
-                l0A[rowFractal * kFp32ColumnFractals *
-                     kFp32FractalElements],
-                bL1[rowFractal * kFp32FractalElements], loadA);
-        }
+        AscendC::LoadData3DParamsV2<float> loadA3D{};
+        loadA3D.l1H = 1;
+        loadA3D.l1W = 32;
+        loadA3D.channelSize = 32;
+        loadA3D.kExtension = 32;
+        loadA3D.mExtension = 32;
+        loadA3D.kStartPt = 0;
+        loadA3D.mStartPt = 0;
+        loadA3D.strideW = 1;
+        loadA3D.strideH = 1;
+        loadA3D.filterW = 1;
+        loadA3D.filterH = 1;
+        loadA3D.dilationFilterW = 1;
+        loadA3D.dilationFilterH = 1;
+        loadA3D.enTranspose = false;
+        loadA3D.enSmallK = false;
+        loadA3D.filterSizeW = false;
+        loadA3D.filterSizeH = false;
+        loadA3D.fMatrixCtrl = false;
+        AscendC::LoadData(l0A, bL1, loadA3D);
 
         // c220 的 FP32 L1 zN 到 L0B Zn 使用 3Dv2。参数完整描述
         // [32,32] 矩阵，默认 LoadData 同时设置 FMatrix 和 padding。
