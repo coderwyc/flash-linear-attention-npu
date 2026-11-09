@@ -79,10 +79,21 @@ public:
             return false;
         }
 
-        // 先仅按 chunk 分核。chunk 数不足时，才以完整 GVA QK 头组为单位分 head。
+        // Arch22 dense 非 GVA 的深层尾波按完整四 head 组展开，保留两个完整 pair。
+        // 其它路径仅在 chunk 数不足时以完整 GVA QK 头组为单位分 head。
+        const bool splitFourHeadGroups =
+            !context_.isVarLen &&
+            context_.workspaceSlotBytes == CHUNK_KDA_FWD_PREPARE_ARCH22_SLOT_BYTES &&
+            context_.valueHeadNum == context_.qkHeadNum &&
+            context_.valueHeadNum % 4 == 0 &&
+            chunkWorkItems / context_.aicCoreNum >= 2 &&
+            chunkWorkItems % context_.aicCoreNum != 0;
         uint64_t headsPerPartition = context_.valueHeadNum;
         uint64_t partitionCount = 1;
-        if (chunkWorkItems < context_.aicCoreNum && context_.qkHeadNum > 1) {
+        if (splitFourHeadGroups) {
+            headsPerPartition = 4;
+            partitionCount = context_.valueHeadNum / 4;
+        } else if (chunkWorkItems < context_.aicCoreNum && context_.qkHeadNum > 1) {
             headsPerPartition = context_.valueHeadNum / context_.qkHeadNum;
             partitionCount = context_.qkHeadNum;
         }

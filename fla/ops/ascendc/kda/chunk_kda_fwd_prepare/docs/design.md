@@ -137,9 +137,15 @@ L2 的输出档位用整档匹配，实际接受四种 mask：`none`（六个必
 
 ## 5. 分核与 GVA
 
-Prepare 不存在 chunk 间依赖，Host 首先仅按 chunk 分核。只有 chunk work item 少于可用 AIC
-时才增加 head partition。head partition 的边界按 `group_size=HV/HK` 对齐，禁止拆开共享同一
-Q/K head 的完整 GVA value-head 组。
+Prepare 不存在 chunk 间依赖，Host 默认仅按 chunk 分核。chunk work item 少于可用 AIC
+时才按 `group_size=HV/HK` 增加完整 GVA head partition，不拆开共享同一 Q/K head 的
+value-head 组。
+
+Arch22 dense 在非 GVA（`HK=HV`）、`HV` 为 4 的倍数、每核至少两个 chunk且 chunk 数
+不能整除核数时，按完整四 value-head 组展开 head partition。每个 work 仍包含两个完整
+pair，保持既有 AIC/AIV 映射、workspace slot 和 ready/free 协议，只均衡独立 group 的核间
+分配。例如 64 个 chunk、64 个 head、20 个核时，1024 个四 head work 按每核 51/52 个
+分配，重载上限由 128 个 pair 降为 104 个。varlen、GVA、整除、低深度和 Arch35 路径不变。
 
 A5 dense 在全局只有一个 head partition、但 chunk 数不能整除已用核时，继续保持完整轮次只按
 chunk 分核。例如 128 个 chunk、28 个核时，每核先处理 4 个完整 chunk，共 112 个；剩余 16 个

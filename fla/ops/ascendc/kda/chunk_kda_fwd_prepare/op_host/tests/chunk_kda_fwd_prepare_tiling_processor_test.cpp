@@ -58,6 +58,44 @@ bool CheckChunkOnlySchedule()
                 optiling::CHUNK_KDA_FWD_PREPARE_ARCH22_WORKGROUP_BYTES;
 }
 
+bool CheckFourHeadPartitionSchedule()
+{
+    const optiling::ChunkKdaFwdPrepareScheduleContext target{
+        1, 64, 64, 64, 0, 20, 1024, false};
+    optiling::ChunkKdaFwdPrepareSchedule schedule;
+    if (!optiling::ChunkKdaFwdPrepareTilingProcessor(target).Process(schedule) ||
+        schedule.chunkWorkItems != 64 || schedule.totalWorkItems != 1024 ||
+        schedule.usedCoreNum != 20 || schedule.headsPerPartition != 4 ||
+        schedule.workspaceBytes !=
+            1024 + 20 * optiling::CHUNK_KDA_FWD_PREPARE_ARCH22_WORKGROUP_BYTES) {
+        return false;
+    }
+
+    auto divisible = target;
+    divisible.chunksPerSequence = 40;
+    auto gva = target;
+    gva.qkHeadNum = 4;
+    gva.valueHeadNum = 12;
+    auto varlen = target;
+    varlen.chunksPerSequence = 0;
+    varlen.totalVarLenChunks = 63;
+    varlen.isVarLen = true;
+    auto arch35 = target;
+    arch35.workspaceSlotBytes = optiling::CHUNK_KDA_FWD_PREPARE_ARCH35_SLOT_BYTES;
+    for (const auto &context : {divisible, gva, varlen, arch35}) {
+        if (!optiling::ChunkKdaFwdPrepareTilingProcessor(context).Process(schedule) ||
+            schedule.totalWorkItems != schedule.chunkWorkItems ||
+            schedule.headsPerPartition != context.valueHeadNum) {
+            return false;
+        }
+    }
+
+    const optiling::ChunkKdaFwdPrepareScheduleContext overflow{
+        1, 64, 64, std::numeric_limits<uint32_t>::max() / 16 + 1,
+        0, 20, 0, false};
+    return !optiling::ChunkKdaFwdPrepareTilingProcessor(overflow).Process(schedule);
+}
+
 bool CheckArchSpecificWorkspace()
 {
     optiling::ChunkKdaFwdPrepareScheduleContext arch22Context{
@@ -131,6 +169,7 @@ int main()
 {
     return CheckOutputMaskContract() && CheckSingleElementOptionalOutputBits() &&
                    CheckChunkOnlySchedule() &&
+                   CheckFourHeadPartitionSchedule() &&
                    CheckArchSpecificWorkspace() &&
                    CheckGvaHeadSplitSchedule() &&
                    CheckVarLenSchedule() && CheckInvalidGva() &&
