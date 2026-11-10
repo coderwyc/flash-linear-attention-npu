@@ -673,17 +673,20 @@ private:
         AscendC::LocalTensor<float> bank, uint32_t begin, uint32_t count)
     {
         for (uint32_t step = 0; step < count; ++step) {
-            const uint32_t k = begin + step;
             auto current = offsets[step * 64];
             AscendC::Adds(current, baseOffsets,
-                          static_cast<int32_t>((k + 1) * 256), 64);
-            AscendC::PipeBarrier<PIPE_V>();
-            AscendC::Mins(current, current, 31 * 256, 32);
-            AscendC::PipeBarrier<PIPE_V>();
-            AscendC::Mins(current[32], current[32], 31 * 256 + 8320, 32);
-            AscendC::PipeBarrier<PIPE_V>();
-            AscendC::Adds(current, current, static_cast<int32_t>(k * 4), 64);
-            AscendC::PipeBarrier<PIPE_V>();
+                          static_cast<int32_t>((begin + step + 1) * 256), 64);
+        }
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Mins(offsets, offsets, 31 * 256, 32,
+                      static_cast<uint8_t>(count), {1, 1, 8, 8});
+        AscendC::Mins(offsets[32], offsets[32], 31 * 256 + 8320, 32,
+                      static_cast<uint8_t>(count), {1, 1, 8, 8});
+        AscendC::PipeBarrier<PIPE_V>();
+        for (uint32_t step = 0; step < count; ++step) {
+            auto current = offsets[step * 64];
+            AscendC::Adds(current, current,
+                          static_cast<int32_t>((begin + step) * 4), 64);
         }
         AscendC::PipeBarrier<PIPE_V>();
         AscendC::Gather(gathered, lkk, offsets.template ReinterpretCast<uint32_t>(),
