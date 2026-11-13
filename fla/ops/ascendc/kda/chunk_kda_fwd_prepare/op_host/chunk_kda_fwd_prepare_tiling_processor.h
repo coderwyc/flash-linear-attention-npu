@@ -79,10 +79,9 @@ public:
             return false;
         }
 
-        // Arch22 dense 非 GVA 的深层尾波按完整四 head 组展开，保留两个完整 pair。
+        // Arch22 dense/varlen 非 GVA 的深层尾波按完整四 head 组展开，保留两个完整 pair。
         // 其它路径仅在 chunk 数不足时以完整 GVA QK 头组为单位分 head。
         const bool splitFourHeadGroups =
-            !context_.isVarLen &&
             context_.workspaceSlotBytes == CHUNK_KDA_FWD_PREPARE_ARCH22_SLOT_BYTES &&
             context_.valueHeadNum == context_.qkHeadNum &&
             context_.valueHeadNum % 4 == 0 &&

@@ -82,12 +82,17 @@ bool CheckFourHeadPartitionSchedule()
     varlen.isVarLen = true;
     auto arch35 = target;
     arch35.workspaceSlotBytes = optiling::CHUNK_KDA_FWD_PREPARE_ARCH35_SLOT_BYTES;
-    for (const auto &context : {divisible, gva, varlen, arch35}) {
+    for (const auto &context : {divisible, gva, arch35}) {
         if (!optiling::ChunkKdaFwdPrepareTilingProcessor(context).Process(schedule) ||
             schedule.totalWorkItems != schedule.chunkWorkItems ||
             schedule.headsPerPartition != context.valueHeadNum) {
             return false;
         }
+    }
+    if (!optiling::ChunkKdaFwdPrepareTilingProcessor(varlen).Process(schedule) ||
+        schedule.chunkWorkItems != 63 || schedule.totalWorkItems != 1008 ||
+        schedule.usedCoreNum != 20 || schedule.headsPerPartition != 4) {
+        return false;
     }
 
     const optiling::ChunkKdaFwdPrepareScheduleContext overflow{

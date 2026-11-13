@@ -58,7 +58,10 @@ __aicore__ inline bool UseHeadSplit(
     const uint32_t chunkWork = tiling.isVarLen
                                    ? tiling.totalChunks
                                    : tiling.batch * tiling.totalChunks;
-    return chunkWork < tiling.usedCoreNum;
+    const bool explicitHeadPartition =
+        tiling.headsPerPartition != 0 &&
+        tiling.headsPerPartition < tiling.valueHeadNum;
+    return chunkWork < tiling.usedCoreNum || explicitHeadPartition;
 }
 
 __aicore__ inline uint32_t HeadPartitionCount(
