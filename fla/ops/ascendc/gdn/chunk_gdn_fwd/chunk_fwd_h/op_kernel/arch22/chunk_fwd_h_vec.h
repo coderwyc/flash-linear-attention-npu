@@ -374,7 +374,7 @@ private:
         const uint32_t firstRows = Stage1Rows(chunk.validTokens);
         if constexpr (WIDE_FP32_KEY) {
             auto stage1Io = Stage1Io(slot);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
+            AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
             AscendC::GlobalTensor<bfloat16_t> u;
             u.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.u));
             AscendC::DataCopy(stage1Io, u[UOffset(unit, chunk, head, 0)], firstRows * FWD_H_V);
@@ -425,7 +425,7 @@ private:
         const uint32_t buf = TileBuf(row);
         if constexpr (WIDE_FP32_KEY) {
             auto stage1Io = Stage1Io(slot);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
+            AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
             AscendC::GlobalTensor<bfloat16_t> u;
             u.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.u));
             AscendC::DataCopy(stage1Io, u[UOffset(unit, chunk, head, row)], rows * FWD_H_V);
@@ -456,102 +456,114 @@ private:
                                              uint32_t row)
     {
         const uint32_t slot = ScratchSlot(head.localSlot);
-        auto stage1Io = Stage1Io(slot);
-        auto stage1Calc = Stage1Calc(slot);
         const uint32_t rows = Stage1Rows(chunk.validTokens - row);
         const uint32_t elements = rows * FWD_H_V;
         const uint32_t buf = TileBuf(row);
-        if constexpr (WAIT_READY) {
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, buf));
-        }
-if constexpr (WIDE_FP32_KEY) {
-        AscendC::Cast(calc_[slot], io_[slot][buf], AscendC::RoundMode::CAST_NONE, elements);
-        AscendC::PipeBarrier<PIPE_V>();
-        if constexpr (HAS_P) {
-            if constexpr (std::is_same<PType, float>::value) {
-                AscendC::LocalTensor<float> rawF =
-                    raw_[slot].template ReinterpretCast<float>();
-                AscendC::Sub(calc_[slot], calc_[slot], rawF[buf * (RAW_BUF_BYTES / sizeof(float))],
-                             elements);
-} else {
-        AscendC::Cast(stage1Calc, stage1Io, AscendC::RoundMode::CAST_NONE, elements);
-        AscendC::PipeBarrier<PIPE_V>();
-        if constexpr (HAS_P) {
-            if constexpr (std::is_same<PType, float>::value) {
-                AscendC::Sub(stage1Calc, stage1Calc, raw_[slot].template ReinterpretCast<float>(), elements);
-}
-            } else {
-                AscendC::LocalTensor<bfloat16_t> rawB =
-                    raw_[slot].template ReinterpretCast<bfloat16_t>();
-                AscendC::Cast(cast_[slot], rawB[buf * (RAW_BUF_BYTES / sizeof(bfloat16_t))],
-                              AscendC::RoundMode::CAST_NONE, elements);
-                AscendC::PipeBarrier<PIPE_V>();
-                AscendC::Sub(stage1Calc, stage1Calc, cast_[slot], elements);
+        if constexpr (WIDE_FP32_KEY) {
+            auto stage1Io = Stage1Io(slot);
+            auto stage1Calc = Stage1Calc(slot);
+            if constexpr (WAIT_READY) {
+                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, 0));
             }
-        }
-        AscendC::PipeBarrier<PIPE_V>();
-if constexpr (WIDE_FP32_KEY) {
-        AscendC::Cast(io_[slot][buf], calc_[slot], AscendC::RoundMode::CAST_RINT, elements);
-} else {
-        AscendC::Cast(stage1Io, stage1Calc, AscendC::RoundMode::CAST_RINT, elements);
-}
-        if constexpr (WRITE_RIGHT) {
-            if constexpr (CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
+            AscendC::Cast(stage1Calc, stage1Io, AscendC::RoundMode::CAST_NONE, elements);
+            AscendC::PipeBarrier<PIPE_V>();
+            if constexpr (HAS_P) {
+                if constexpr (std::is_same<PType, float>::value) {
+                    AscendC::Sub(stage1Calc, stage1Calc,
+                                 raw_[slot].template ReinterpretCast<float>(), elements);
+                } else {
+                    AscendC::Cast(cast_[slot], raw_[slot].template ReinterpretCast<bfloat16_t>(),
+                                  AscendC::RoundMode::CAST_NONE, elements);
+                    AscendC::PipeBarrier<PIPE_V>();
+                    AscendC::Sub(stage1Calc, stage1Calc, cast_[slot], elements);
+                }
+            }
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Cast(stage1Io, stage1Calc, AscendC::RoundMode::CAST_RINT, elements);
+            if constexpr (WRITE_RIGHT && CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
                 uint32_t dstShape[2] = {rows, FWD_H_V};
                 uint32_t srcShape[2] = {rows, 1};
-                // Broadcast 的 gate 广播临时必须随 tile buf 走（P 已被上方 Sub 消费，
-                // 同 buf 复用安全）：双缓冲下 tile t 的 MTE2 与 compute(t-1) 并行，
-                // 固定写 buf0 会覆盖 tile t 的在途 P 数据（R3 冒烟 v_new/final_state
-                // 双杆爆错根因）。
+                AscendC::Broadcast<float, 2, 1>(
+                    raw_[slot].template ReinterpretCast<float>(), gateFp32_[slot][row],
+                    dstShape, srcShape, share_[slot]);
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Mul(stage1Calc, stage1Calc,
+                             raw_[slot].template ReinterpretCast<float>(), elements);
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Cast(right_[slot][0], stage1Calc, AscendC::RoundMode::CAST_RINT, elements);
+            }
+
+            AscendC::GlobalTensor<bfloat16_t> vNew;
+            vNew.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.vNew));
+            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
+            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
+            AscendC::DataCopy(vNew[UOffset(unit, chunk, head, row)], stage1Io, elements);
+            if constexpr (WRITE_RIGHT) {
+                const uint64_t rightOffset = args_.tiling.vUpdateWorkspaceOffset / sizeof(bfloat16_t) +
+                    FwdHCoreSlotOffset(coreIdx_, head.roundHead, FWD_H_CHUNK * FWD_H_V) +
+                    row * FWD_H_V;
+                AscendC::GlobalTensor<bfloat16_t> rightGm;
+                rightGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.workspace));
+                if constexpr (CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
+                    AscendC::DataCopy(rightGm[rightOffset], right_[slot][0], elements);
+                } else {
+                    AscendC::DataCopy(rightGm[rightOffset], stage1Io, elements);
+                }
+            }
+            AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
+        } else {
+            if constexpr (WAIT_READY) {
+                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, buf));
+            }
+            AscendC::Cast(calc_[slot], io_[slot][buf], AscendC::RoundMode::CAST_NONE, elements);
+            AscendC::PipeBarrier<PIPE_V>();
+            if constexpr (HAS_P) {
+                if constexpr (std::is_same<PType, float>::value) {
+                    AscendC::LocalTensor<float> rawF =
+                        raw_[slot].template ReinterpretCast<float>();
+                    AscendC::Sub(calc_[slot], calc_[slot],
+                                 rawF[buf * (RAW_BUF_BYTES / sizeof(float))], elements);
+                } else {
+                    AscendC::LocalTensor<bfloat16_t> rawB =
+                        raw_[slot].template ReinterpretCast<bfloat16_t>();
+                    AscendC::Cast(cast_[slot], rawB[buf * (RAW_BUF_BYTES / sizeof(bfloat16_t))],
+                                  AscendC::RoundMode::CAST_NONE, elements);
+                    AscendC::PipeBarrier<PIPE_V>();
+                    AscendC::Sub(calc_[slot], calc_[slot], cast_[slot], elements);
+                }
+            }
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Cast(io_[slot][buf], calc_[slot], AscendC::RoundMode::CAST_RINT, elements);
+            if constexpr (WRITE_RIGHT && CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
+                uint32_t dstShape[2] = {rows, FWD_H_V};
+                uint32_t srcShape[2] = {rows, 1};
                 AscendC::Broadcast<float, 2, 1>(
                     raw_[slot].template ReinterpretCast<float>()[buf * (RAW_BUF_BYTES / sizeof(float))],
                     gateFp32_[slot][row], dstShape, srcShape, share_[slot]);
                 AscendC::PipeBarrier<PIPE_V>();
-if constexpr (WIDE_FP32_KEY) {
                 AscendC::Mul(calc_[slot], calc_[slot],
                              raw_[slot].template ReinterpretCast<float>()[buf * (RAW_BUF_BYTES / sizeof(float))],
                              elements);
                 AscendC::PipeBarrier<PIPE_V>();
                 AscendC::Cast(right_[slot][buf], calc_[slot], AscendC::RoundMode::CAST_RINT,
                               elements);
-} else {
-                AscendC::Mul(stage1Calc, stage1Calc,
-                             raw_[slot].template ReinterpretCast<float>(), elements);
-                AscendC::PipeBarrier<PIPE_V>();
-                AscendC::Cast(right_[slot], stage1Calc, AscendC::RoundMode::CAST_RINT, elements);
-}
             }
-        }
 
-        AscendC::GlobalTensor<bfloat16_t> vNew;
-        vNew.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.vNew));
-if constexpr (WIDE_FP32_KEY) {
-        AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, buf));
-        AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, buf));
-        AscendC::DataCopy(vNew[UOffset(unit, chunk, head, row)], io_[slot][buf], elements);
-        if constexpr (WRITE_RIGHT && CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
-} else {
-        AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
-        AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
-        AscendC::DataCopy(vNew[UOffset(unit, chunk, head, row)], stage1Io, elements);
-        if constexpr (WRITE_RIGHT) {
-}
-            const uint64_t rightOffset = args_.tiling.vUpdateWorkspaceOffset / sizeof(bfloat16_t) +
-                FwdHCoreSlotOffset(coreIdx_, head.roundHead, FWD_H_CHUNK * FWD_H_V) +
-                row * FWD_H_V;
-            AscendC::GlobalTensor<bfloat16_t> rightGm;
-            rightGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.workspace));
-            if constexpr (CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
-if constexpr (WIDE_FP32_KEY) {
+            AscendC::GlobalTensor<bfloat16_t> vNew;
+            vNew.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.vNew));
+            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, buf));
+            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, buf));
+            AscendC::DataCopy(vNew[UOffset(unit, chunk, head, row)], io_[slot][buf], elements);
+            if constexpr (WRITE_RIGHT && CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
+                const uint64_t rightOffset = args_.tiling.vUpdateWorkspaceOffset / sizeof(bfloat16_t) +
+                    FwdHCoreSlotOffset(coreIdx_, head.roundHead, FWD_H_CHUNK * FWD_H_V) +
+                    row * FWD_H_V;
+                AscendC::GlobalTensor<bfloat16_t> rightGm;
+                rightGm.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.workspace));
                 AscendC::DataCopy(rightGm[rightOffset], right_[slot][buf], elements);
-} else {
-                AscendC::DataCopy(rightGm[rightOffset], right_[slot], elements);
-            } else {
-                AscendC::DataCopy(rightGm[rightOffset], stage1Io, elements);
-}
             }
+            AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, buf));
         }
-        AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, buf));
     }
 
     template <bool HAS_P, bool WRITE_RIGHT>
@@ -563,7 +575,7 @@ if constexpr (WIDE_FP32_KEY) {
         // V_new_g=cast_BF16(E(g_last-g_i)*V_new_fp32)，gk-only 的 right 即 V_new。
         const uint32_t slot = ScratchSlot(head.localSlot);
         if constexpr (WIDE_FP32_KEY) {
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot));
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, 0));
             if constexpr (WRITE_RIGHT && CompilePolicy::GATE_MODE == FwdHGateMode::SCALAR_G) {
                 PrepareScalarGate(slot, chunk.validTokens);
             }
@@ -574,8 +586,10 @@ if constexpr (WIDE_FP32_KEY) {
             }
             if (chunk.first && args_.tiling.useInitialState == 0) {
                 if constexpr (!CompilePolicy::STATE_FP32) {
-                AscendC::Duplicate(stateBf16_[slot], static_cast<bfloat16_t>(0), FWD_H_K * FWD_H_V);
-                AscendC::PipeBarrier<PIPE_V>();
+                    AscendC::Duplicate(stateBf16_[slot], static_cast<bfloat16_t>(0),
+                                       FWD_H_K * FWD_H_V);
+                    AscendC::PipeBarrier<PIPE_V>();
+                }
             }
         }
         ComputeStage1Tile<HAS_P, WRITE_RIGHT, false>(unit, chunk, head, 0);
@@ -590,14 +604,14 @@ if constexpr (WIDE_FP32_KEY) {
             if constexpr (WIDE_FP32_KEY) {
                 // The slot is now free on MTE2; forward that dependency to V
                 // before using its first 32 KiB as the all-zero H0 buffer.
-                AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot));
-                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot));
+                AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, 0));
+                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, 0));
                 auto zeroH = raw_[slot].template ReinterpretCast<bfloat16_t>();
                 AscendC::Duplicate(zeroH, static_cast<bfloat16_t>(0), FWD_H_K * FWD_H_V);
-                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
-                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
+                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
+                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
                 AscendC::DataCopy(h[HOffset(unit, chunk, head)], zeroH, FWD_H_K * FWD_H_V);
-                AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
+                AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
             } else {
                 if constexpr (!CompilePolicy::STATE_FP32) {
                     AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
@@ -716,7 +730,7 @@ if constexpr (WIDE_FP32_KEY) {
         auto calc = ResidentDiagnostic() ? ResidentState(head.localSlot, 0) :
             ub[base + S3_CALC_BASE].template ReinterpretCast<float>();
         auto gateRaw = ub[base + (ResidentDiagnostic() ? 48U * 1024U : S3_GATE_RAW_BASE)].template ReinterpretCast<GateT>();
-        AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
+        AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
         const uint64_t dByteOffset = ScratchByteOffset(args_.tiling.hWorkspaceOffset,
                                                        head.roundHead,
                                                        FWD_H_STATE_FP32_BYTES);
@@ -742,7 +756,7 @@ if constexpr (WIDE_FP32_KEY) {
         const uint64_t gateOffset = GateOffset(unit, chunk, head) +
             static_cast<uint64_t>(chunk.validTokens - 1) * FWD_H_K;
         AscendC::DataCopy(gateRaw, gk[gateOffset], FWD_H_K);
-        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot));
+        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, 0));
     }
 
     __aicore__ inline void LoadStage3Tile64(const FwdHWorkUnit &unit,
@@ -756,7 +770,7 @@ if constexpr (WIDE_FP32_KEY) {
         auto raw = ub[base + S3_RAW_BASE].template ReinterpretCast<float>();
         auto calc = ResidentDiagnostic() ? ResidentState(head.localSlot, row) :
             ub[base + S3_CALC_BASE].template ReinterpretCast<float>();
-        AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
+        AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
         const uint64_t dByteOffset = ScratchByteOffset(args_.tiling.hWorkspaceOffset,
                                                        head.roundHead,
                                                        FWD_H_STATE_FP32_BYTES);
@@ -777,7 +791,7 @@ if constexpr (WIDE_FP32_KEY) {
             }
             AscendC::DataCopy(calc, state[offset + row * FWD_H_V], S3_TILE_ELEMENTS);
         }
-        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot));
+        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, 0));
     }
 
     template <bool WRITE_H, bool WAIT_READY>
@@ -795,7 +809,7 @@ if constexpr (WIDE_FP32_KEY) {
         auto io = ub[base + (ResidentDiagnostic() ? 32U * 1024U : S3_IO_BASE)].template ReinterpretCast<bfloat16_t>();
         auto gate = ub[base + (ResidentDiagnostic() ? 49U * 1024U : S3_GATE_FP32_BASE)].template ReinterpretCast<float>();
         if constexpr (WAIT_READY) {
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot));
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, 0));
         }
         if (chunk.first && args_.tiling.useInitialState == 0) {
             AscendC::Duplicate(calc, 0.0f, S3_TILE_ELEMENTS);
@@ -818,12 +832,12 @@ if constexpr (WIDE_FP32_KEY) {
             // Resident state has no FP32 GM write.  The V_MTE3 event after
             // Cast synchronizes the only MTE3 transfer for this path.
             if (!ResidentDiagnostic()) {
-                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
-                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
+                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
+                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
             }
         } else {
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
+            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
+            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
         }
         if (!ResidentDiagnostic()) {
             AscendC::GlobalTensor<float> state;
@@ -847,12 +861,12 @@ if constexpr (WIDE_FP32_KEY) {
             AscendC::GlobalTensor<bfloat16_t> h;
             h.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(args_.h));
             const FwdHChunkSpan next = FwdHBuildChunk(unit.sequence, chunk.chunk + 1);
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot));
+            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
+            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(IoDoneEvent(slot, 0));
             AscendC::DataCopy(h[HOffset(unit, next, head) + row * FWD_H_V],
                               io, S3_TILE_ELEMENTS);
         }
-        AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
+        AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
     }
 
     template <bool WRITE_H>
@@ -865,7 +879,7 @@ if constexpr (WIDE_FP32_KEY) {
         auto ub = ubBuf_.Get<uint8_t>();
         auto gateRaw = ub[base + (ResidentDiagnostic() ? 48U * 1024U : S3_GATE_RAW_BASE)].template ReinterpretCast<GateT>();
         auto gate = ub[base + (ResidentDiagnostic() ? 49U * 1024U : S3_GATE_FP32_BASE)].template ReinterpretCast<float>();
-        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot));
+        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(IoReadyEvent(slot, 0));
         if constexpr (std::is_same<GateT, float>::value) {
             AscendC::Adds(gate, gateRaw, 0.0f, FWD_H_K);
         } else {
@@ -885,8 +899,8 @@ if constexpr (WIDE_FP32_KEY) {
         }
         if constexpr (!WRITE_H) {
             if (args_.tiling.storeFinalState != 0) {
-                AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
-                AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
+                AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
+                AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot, 0));
             }
         }
     }
