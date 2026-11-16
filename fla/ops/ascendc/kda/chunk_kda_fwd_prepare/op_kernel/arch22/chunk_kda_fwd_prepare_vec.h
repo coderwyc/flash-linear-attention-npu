@@ -758,6 +758,10 @@ private:
                 const uint32_t count = steps - nextBegin < 8 ? steps - nextBegin : 8;
                 PrepareCoefficientBatch(lkk, coeffOffsetInt, offsets, gathered,
                                         coeffBanks[(nextBegin / 8) & 1], nextBegin, count);
+            }
+        }
+    }
+
     // 独立叶块逐轮交错，保持每个叶的计算顺序并共用屏障。
     __aicore__ inline void SolveLeavesRightLooking(
         AscendC::LocalTensor<float> x0, AscendC::LocalTensor<float> x1,
