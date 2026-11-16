@@ -113,10 +113,9 @@ __aicore__ inline void HeadRange(
         tiling.headsPerPartition == 0 ? tiling.valueHeadNum
                                       : tiling.headsPerPartition;
     headBegin = headPartition * headsPerPartition;
-    headEnd = headBegin + headsPerPartition;
-    if (headEnd > tiling.valueHeadNum) {
-        headEnd = tiling.valueHeadNum;
-    }
+    const uint32_t remaining = tiling.valueHeadNum - headBegin;
+    headEnd = headBegin + (remaining < headsPerPartition
+                               ? remaining : headsPerPartition);
 }
 
 __aicore__ inline bool ResolveChunk(const PrepareKernelArgs &args,
