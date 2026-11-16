@@ -20,6 +20,7 @@
 #include "register/op_def_registry.h"
 #include "tiling/platform/platform_ascendc.h"
 #include "tiling_base/tiling_templates_registry.h"
+#include <cstdlib>
 #include <cstring>
 
 namespace optiling {
@@ -73,6 +74,22 @@ void RecurrentKdaTiling::InitCompileInfo()
 }
 
 namespace {
+// Internal A/B switches for the R1/R2 optimization rounds. The public aclnn attrs
+// are intentionally unchanged; invalid or missing values fall back to defaults.
+uint32_t ReadEnvUint32(const char *name, uint32_t defaultValue, uint32_t minValue, uint32_t maxValue)
+{
+    const char *text = std::getenv(name);
+    if (text == nullptr || *text == '\0') {
+        return defaultValue;
+    }
+    char *end = nullptr;
+    unsigned long value = std::strtoul(text, &end, 10);
+    if (end == text || *end != '\0' || value < minValue || value > maxValue) {
+        return defaultValue;
+    }
+    return static_cast<uint32_t>(value);
+}
+
 void CopyOptionalOriginShape(gert::TilingContext *context, size_t index, gert::Shape &dst)
 {
     auto shape = context->GetOptionalInputShape(index);
@@ -168,6 +185,10 @@ RecurrentKdaTilingContext RecurrentKdaTiling::BuildProcessorContext() const
     ctx.stateVFirst = tilingData_.stateVFirst;
     ctx.outputFinalState = tilingData_.outputFinalState;
     ctx.inplaceFinalState = tilingData_.inplaceFinalState;
+    ctx.storeStateEveryToken = ReadEnvUint32("RKDA_STORE_STATE_EVERY_TOKEN", 0, 0, 1);
+    ctx.enableVChunkParallel = ReadEnvUint32("RKDA_VCHUNK_PARALLEL", 1, 0, 1);
+    ctx.vChunkStep = ReadEnvUint32("RKDA_VCHUNK_STEP", RKDA_R2_DEFAULT_VCHUNK_STEP,
+                                   RKDA_R2_VCHUNK_ALIGN, 256);
     return ctx;
 }
 
@@ -203,6 +224,11 @@ ge::graphStatus RecurrentKdaTiling::DoOpTiling()
 {
     OP_CHECK_IF(CalUbSize() != ge::GRAPH_SUCCESS, OP_LOGE(inputParams_.opName, "CalUbSize failed."),
                 return ge::GRAPH_FAILED);
+
+    // R2: vStep/vChunkNum are finalized by CalUbSize, so recompute the task count
+    // and block dim once more before PostTiling calls SetBlockDim.
+    RecurrentKdaTilingProcessor processor(BuildProcessorContext());
+    processor.RefreshBlockDimAfterUb(tilingData_);
 
     PrintTilingData();
     return ge::GRAPH_SUCCESS;
@@ -405,6 +431,7 @@ void RecurrentKdaTiling::PrintTilingData()
     OP_LOGD(context_->GetNodeName(), "ssmStateStride: [%u]", tilingData_.ssmStateStride);
     OP_LOGD(context_->GetNodeName(), "b: [%u]", tilingData_.b);
     OP_LOGD(context_->GetNodeName(), "vStep: [%u]", tilingData_.vStep);
+    OP_LOGD(context_->GetNodeName(), "vChunkNum: [%u]", tilingData_.vChunkNum);
     OP_LOGD(context_->GetNodeName(), "stateOutBufferNum: [%u]", tilingData_.stateOutBufferNum);
     OP_LOGD(context_->GetNodeName(), "attnOutBufferNum: [%u]", tilingData_.attnOutBufferNum);
     OP_LOGD(context_->GetNodeName(), "scale: [%f]", tilingData_.scale);

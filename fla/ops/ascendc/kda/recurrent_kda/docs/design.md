@@ -94,6 +94,8 @@ fla-org 一致的累计边界语义，第 `i` 条序列范围为 `[cu_seqlens[i]
 BSND 按 batch 行划分序列，TND 视为一条序列。接口面向 decode / MTP 短序列：每个相邻 offset
 的差值表示 varlen 每段长度；A2/A3 不再限制为 8，A5 每段与 dense 单序列仍须 <=8。提供 cu_seqlens 时，末项表示有效 token 数，可小于图捕获的
 token capacity。
+R1 保持 `B × H_v` 的任务域；R2（§15，仅 A5）在此基础上把 V 维作为第三个任务维，
+任务域变为 `B × H_v × vChunkNum`，非 A5 与 R2 关闭时仍为 `B × H_v`。
 
 ### 6.2 Tiling Data
 
@@ -109,7 +111,8 @@ token capacity。
 | `ssmStateStride` | `uint32_t` | 二维 speculative state 索引的行 stride；packed 一维索引时为 0 |
 | `query/key/value TokenStride` | `uint64_t` | Q/K/V 相邻逻辑 token 的元素 stride |
 | `query/key/value HeadStride` | `uint64_t` | Q/K/V 相邻 head 的元素 stride |
-| `vStep` | `uint32_t` | 单次处理的 V 方向步长 |
+| `vStep` | `uint32_t` | 单次处理的 V 方向步长（R2 开启时也是单个 v-chunk 的宽度） |
+| `vChunkNum` | `uint32_t` | V 维任务划分数 = `ceil(dv / vStep)`；1 表示 R2 关闭（旧二维任务域） |
 | `stateOutBufferNum` / `attnOutBufferNum` | `uint32_t` | UB ring buffer 数 |
 | `scale` / `lowerBound` | `float` | query scale 与 safe gate 下界 |
 | `layout` | `uint32_t` | BSND/TND 编码 |
@@ -232,3 +235,149 @@ A2/A5 精度验证过程中修复以下问题：
 
 实测结果、达标差距与门禁状态见 [docs/validation.md](validation.md)；本次单 case 实测 1.10x，
 未达 1.20x 目标。
+
+## 15. R2 V 维任务并行（本轮实现细节，A5 only）
+
+对应资料库 `kimi_kda_optimize`「优化方案排序」🥈 2：`recurrent_kda` R2 V 维任务并行。
+**本轮只实现代码与静态验证，不含设备实测**；性能收益与 1.20x 达标仍以 `target.md` §2 的
+`Task Duration(us)` 口径判定。R1（§14）与 R2 是两个独立变量，必须分轮实验、分别记录收益。
+
+### 15.1 问题与可分性
+
+现状（`arch35/recurrent_kda.h` 的 `Process` / `ProcessHead`）：任务域只有 `B × H_v`，
+一个核拿到 `(batch, head)` 后在核内按 `vStep` 串行遍历全部 V 列。A5 有 56 个 AIV，
+case B/C/D 分别只有 8 / 6 / 2 个任务，核占用 8 / 6 / 2；case A 的 96 任务也有
+40 核做 2 任务、16 核做 1 任务的长尾。
+
+V 维可分的依据（逐元素独立，**无跨 V 归约**）：kernel 把状态视为 `[V, K]`，
+每个 V 列 `S[:,v]` 的递推为
+
+```text
+dot[v]   = sum_k S[v,k] * k[k]            // 归约只沿 K 维
+delta[v] = beta * (v_t[v] - dot[v])
+S[v,:]   = exp(gate[k]) * S[v,:] + delta[v] * k[:]
+o_t[v]   = sum_k S[v,k] * q[k]            // 归约只沿 K 维
+```
+
+`q/k/gate/beta` 是 head 级 K 维输入，与 V 列无关；`v_t`、`out`、`state` 都按 V 列切分。
+因此把 `[0, dv)` 切成 `vChunkNum` 个互不重叠的 v-chunk 交给不同核，每个核从各自的
+`state[:, vOffset:vOffset+curSingleV, :]` 出发独立递推即可，无需跨核同步或归约。
+
+### 15.2 任务域与 work id 三维解码
+
+`vStep` 语义扩展为「单个 v-chunk 的宽度」，`vChunkNum = ceil(dv / vStep)`。
+任务线性编号（v-chunk 变化最快，同一 head 的相邻 chunk 分到相邻 task id）：
+
+```text
+taskIdx = ((batch * H_v) + head) * vChunkNum + vChunk
+vChunk  = taskIdx % vChunkNum
+head    = (taskIdx / vChunkNum) % H_v
+batch   = taskIdx / (H_v * vChunkNum)
+vOffset = vChunk * vStep
+curSingleV = min(vStep, dv - vOffset)       // 尾块可不满
+```
+
+`taskNum = B * H_v * vChunkNum`，grid-stride（`taskIdx += GetBlockNum()`）保持不变。
+`vChunkNum = 1` 时 `vOffset ≡ 0`、解码退化为原二维公式，R1 路径逐位不变。
+R2 后（`dv=128`、`vStep=32` → `vChunkNum=4`）任务数：A 96→384、B 8→32、
+C 6→24、D 2→8；A5 的 `blockDim = min(taskUnits, aivNum)` 不变，因此核占用按上表提升。
+
+### 15.3 Host tiling 改动（逐文件）
+
+| 文件 | 改动 |
+| --- | --- |
+| `op_kernel/recurrent_kda_struct.h` | 末尾加 `uint32_t vChunkNum`（1 = R2 关闭）。host/device 共用同一头文件，无新 TilingKey |
+| `op_host/recurrent_kda_tiling_processor.h` | `RecurrentKdaTilingContext` 加 `enableVChunkParallel`（默认 1）、`vChunkStep`（默认 32）；`FillTilingShapeData` 先写 `vChunkNum=1`；`FinalizeVStepFromUb` 在 R2 生效时把 `selected.vStep` 收敛到 `min(原 vStep, 对齐后的 vChunkStep)`，再写 `vChunkNum=ceil(dv/vStep)`；`UpdateDynamicBlockDimByTaskUnits` 的 `taskUnits` 改为 `B * H_v * vChunkNum` |
+| `op_host/recurrent_kda_tiling.cpp` | `BuildProcessorContext` 从环境变量读 3 个开关；`DoOpTiling` 在 `CalUbSize()` 之后二次刷新 blockDim；`PrintTilingData` 增加 `vChunkNum` |
+
+**为什么需要二次刷新 blockDim**：现有链路 `AnalyzeShapes() → ProcessShapes()` 先算 blockDim，
+`DoOpTiling() → CalUbSize() → ProcessUb()` 后才算出 `vStep`。R2 的 `vChunkNum` 依赖 `vStep`，
+所以 `ProcessShapes` 阶段按 `vChunkNum=1` 得到与 R1 相同的 blockDim，`CalUbSize` 之后用最终
+`vChunkNum` 再刷新一次（R2 关闭时两次结果相同）。`PostTiling` 的 `SetBlockDim` 取的就是刷新后的值。
+
+**vStep 收敛规则**（仅 `isA5 != 0 && enableVChunkParallel != 0`）：把环境变量给的
+`vChunkStep` 向下对齐到 16 的倍数并夹到 `[16, dv]`（原 `selected.vStep < 16` 时不启用 R2），
+取 `min(selected.vStep, 对齐值)`。
+16 的倍数保证 BF16（16×2B=32B）与 FP32 的 GM 写块都落在 32B 边界，避免相邻 v-chunk
+写 `out` / `state` 时产生同一 32B block 的写冲突。缩小 `vStep` 只会降低 UB 占用：
+`ubRestBytes = ubSize - fixedUbBytes - queueCoeff * vStep` 随之变大，`tmpBuff` 实际需求变小，
+不会突破 UB 预算；buffer 深度（`stateOutBufferNum` / `attnOutBufferNum`）沿用原 profile 选择。
+若原 `selected.vStep` 本就小于 `vChunkStep`（UB 紧张、本来就有多个 v-chunk），保持它，
+R2 仍把已有的核内串行 v 循环并行化。
+
+**A2/A3 不受影响**：非 A5 一律 `vChunkNum=1`、沿用原 `vStep` 与 wave 折叠公式；
+`arch22` kernel 不读新字段、不改代码。
+
+### 15.4 Kernel 改动（仅 `op_kernel/arch35/recurrent_kda.h`）
+
+1. 构造函数读 `vChunkNum`（0 视为 1），派生 `vChunkParallel_ = vChunkNum > 1`。
+2. `RKDATaskInfo` 增加 `vOffset`；`PrepareNextTask` 按 §15.2 三维解码，同时保留原有
+   `cu_seqlens` 空段跳过、`ValidateStateSlots` 与 `ResolveInitialStateSlot`。
+3. `Process()` 的 `taskNum` 改为 `B_ * NV_ * vChunkNum`，并把 `currentTask.vOffset` 与
+   `nextTask.vOffset` 一并传入 `ProcessHead`（`CopyInBeta` 仍是每 task 一次）。
+4. `ProcessHead` 用 `vBegin = vChunkParallel_ ? vOffset : 0`、
+   `vEnd = vChunkParallel_ ? min(vBegin + vStep_, realV_) : realV_` 收窄 v 循环；
+   R2 开启时每个 task 恰好处理一个 chunk，`v_i` 即该 chunk 的 GM 偏移。
+   `attnOffset` / `curVOffset` / `CopyOutState(..., v_i, curSingleV)` 全部沿用 `v_i`，
+   所以 `out` 与 `final_state` 的写区域自动按 V 列分片。
+5. **跨 task 预取链**（本项最容易出错的地方，也是排序版文档点名的 `vOffset` 要求）：
+   原实现在最后一个 v-chunk 时为下一 task 预取 `(nextStateSlot, nextHead, vOffset=0)`，
+   下一 task 用 `statePrefetched` 直接消费。R2 后下一 task 可能落在同一 head 的另一个
+   v-chunk，因此
+   - 核内预取游标的终止条件由 `< realV_` 改为 `< vEnd`（`vEnd` 同时是 v 循环边界），
+     否则本 task 会越界预取属于其它核的 v-chunk，打乱 `stateInQueue_` 的 FIFO；
+   - 为下一 task 预取时改用 `PrefetchState(nextStateSlot, nextHead, nextVOffset, nextSingleV)`，
+     `nextSingleV = min(vStep_, realV_ - nextVOffset)`；
+   - `nextVOffset` 初值在 `statePrefetched` 时用 `vBegin + vStep_`（队列头已是本 task 的 chunk），
+     否则用 `vBegin`。
+   这样队列始终最多 2 个在途 chunk：本 task 1 个 + 下一 task 1 个，消费顺序与 R1 一致。
+6. `CopyInQKVGate` 仍搬入整段 `q/k/v/gate`（每个 v-chunk 重复一次），
+   `CopyInBeta` 与 raw-gate / qk-norm 的标量预处理也随之每 chunk 重做一次。这是排序版文档已列明的
+   MTE2 + scalar 增量（decode 输入约 6KB/head），本轮**不做** v 读取裁剪或 GM 侧预处理结果复用，
+   以最小化位级一致性风险；如后续实测这部分成为新瓶颈，再单独开一轮（单变量）。
+
+### 15.5 语义等价与竞态
+
+- 算术、归约顺序、R1 的 `NeedStore` 判定、pending flush 逻辑都不改；每个 v-chunk 的
+  token 循环与原来核内对应 `v_i` 的那轮循环完全同序，期望 `out` / `final_state` 逐位一致。
+- 不同 v-chunk 写 `out` 的 `[vOffset, vOffset+curSingleV)` 与 `state` 的对应 V 列切片，
+  区域互斥；`vChunkStep` 的 16 倍数约束保证 GM 写块边界对齐，无同块写竞争。
+- `ssm_state_indices` 是 head/token 级索引，各 chunk 读到相同槽，写回同一槽的不同 V 列，
+  未命中槽仍保持不变；空序列仍被 `PrepareNextTask` 跳过。
+- `stateInQueue_` 双缓冲的 EnQue/DeQue 计数在 R2 开启/关闭两条路径下都严格配对：
+  关闭时队列按原 v 循环全量流水；开启时每个 task 消费 1 个、最多再为下一 task 预取 1 个。
+
+### 15.6 开关与单变量门禁
+
+公开 attr / aclnn / def.cpp 调用链不改（保持 `target.md` §6 的公开接口契约）。
+为能在**同一二进制**做 R1/R2 独立 A/B，host `BuildProcessorContext` 读三个环境变量
+（缺省即默认行为，非法值回落到默认）：
+
+| 环境变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `RKDA_VCHUNK_PARALLEL` | `1` | `0` 关闭 R2，回到 R1 的二维任务域与原 `vStep` |
+| `RKDA_VCHUNK_STEP` | `32` | R2 的 v-chunk 宽度上限（向下对齐到 16 的倍数，夹到 `[16, dv]`） |
+| `RKDA_STORE_STATE_EVERY_TOKEN` | `0` | R1 回退开关接线（§14 的「待补齐」项，本轮顺带接通，不改变默认值） |
+
+单变量对照：`baseline = RKDA_VCHUNK_PARALLEL=0`（R1 现状），
+`opt = RKDA_VCHUNK_PARALLEL=1`，其余环境变量、构建命令、输入与采样口径完全相同。
+
+### 15.7 验证门禁（本轮尚未完成的设备侧工作）
+
+1. 先按 `target.md` §3 补 case A–D 的 A5 `op_summary` 基线；当前 decode 侧 A5 实测仍为零。
+2. `out/final_state/gk/Aqk/Akk/w/u/qg/kg/v_new/h` 按 `KDA_FORWARD_VALIDATION_REPORT.md` 的
+   abs/rel/cos 口径比对，另跑 §14 的 5/5 语义边界（inplace、槽切换、varlen 空段、
+   `output_final_state=False`、K-first/V-first 两布局与 FP32/BF16 state）。
+3. `atk_recurrent_kda_mss.json` 已补 A5 `vChunkNum>1` 最小用例（case D shape），
+   README 的「TilingKey → mss case id」映射同步更新；该用例须在设备上跑通，
+   未跑通不得进入正式验收。本实现不产生新 TilingKey（`tilingKey_` 恒为 0）。
+4. 逐 case 记录 `Task Duration(us)`（5 预热 + ≥10 采样），收益须超过同条件重复测量波动；
+   R1 与 R2 的收益分别汇报，不合并。
+5. 风险复核：每 v-chunk 重复搬入 q/k/v/gate 带来的 MTE2 增量、任务数增大后的调度开销、
+   case A 的 384 任务负载均衡，均以设备实测为准；若 case A 回退，可用
+   `RKDA_VCHUNK_PARALLEL=0` 或把 `RKDA_VCHUNK_STEP` 调大来分档实验。
+
+### 15.8 明确不做
+
+- 不改 `arch22` kernel、不改公开 API/attr、不新增 TilingKey、不裁 v 输入搬运、
+  不把 `S@k/S@q` 投 Cube（`target.md` §6 明令禁止）、不动 host 侧张量分配治理（另一轨 P0-1）。

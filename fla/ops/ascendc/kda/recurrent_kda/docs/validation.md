@@ -59,3 +59,18 @@ B/C/D 全 case 基线与 1.20x 逐 case 达标；G2/G3/G6 属全 case 正式验�
 只在末 token 写回，与本改动的主要收益点等价；有 indices 时逐 token 写回是 API 契约，
 本改动的「仅槽切换处写」不适用于该实现。上述实测数据来自旧实现，不代表当前 main
 性能，也不建议合入主仓。
+
+## 7. R2 状态（本轮：仅代码实现，无设备实测）
+
+本轮在 `kernel_perf_improve` 分支实现 R2「V 维任务并行」（详见 [design.md](design.md) §15）：
+任务域 `B × H_v → B × H_v × vChunkNum`，A5 的 case B/C/D 核占用按设计从
+8 / 6 / 2 提升到 32 / 24 / 8。以上均为**结构计算值，不是实测性能结论**。
+
+- 未执行任何 A5 设备测试；`out` / `final_state` 的逐位一致、case A–D 的
+  `Task Duration(us)` 与 1.20x 达标判定全部待设备侧完成。
+- 单变量 A/B 通过环境变量在同一二进制切换：
+  `RKDA_VCHUNK_PARALLEL=0`（R1 基线）↔ `=1`（R2）；
+  另有 `RKDA_VCHUNK_STEP`、`RKDA_STORE_STATE_EVERY_TOKEN` 两个分档开关。
+- `atk_recurrent_kda_mss.json` 已补 A5 `vChunkNum>1` 最小用例（id 1），
+  待 `-scope=mssanitizer` 跑通；`docs/design.md` §15.7 列出完整验证门禁。
+- 本文 §3 的 1.10x 结论只属于 R1，**不得与 R2 收益合并汇报**。

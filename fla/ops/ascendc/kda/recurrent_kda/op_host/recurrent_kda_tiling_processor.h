@@ -53,6 +53,10 @@ static constexpr int64_t RKDA_UB_GUARD_BYTES = 2048;
 static constexpr size_t RKDA_SYS_WORKSPACE_SIZE = 16U * 1024U * 1024U;
 // On A5, broadTmp aliases state in UB when K hits this fused-reduce size.
 static constexpr int64_t RKDA_FUSED_REDUCE_K = 128;
+// R2: default v-chunk width and its alignment. 16 elements keep both BF16 (32B)
+// and FP32 (64B) GM write blocks on a 32B boundary for adjacent v-chunks.
+static constexpr uint32_t RKDA_R2_DEFAULT_VCHUNK_STEP = 32;
+static constexpr uint32_t RKDA_R2_VCHUNK_ALIGN = 16;
 
 struct RecurrentKdaTilingContext {
     const char *nodeName = "RecurrentKda";
@@ -85,6 +89,9 @@ struct RecurrentKdaTilingContext {
     uint32_t inplaceFinalState = 1;
     // R1 回退开关：1 时逐 token 写回 state，0 时状态合并回写。默认 0（启用合并回写）。
     uint32_t storeStateEveryToken = 0;
+    // R2 开关与 v-chunk 宽度（仅 A5 生效）。vChunkNum=1 等价于关闭 R2。
+    uint32_t enableVChunkParallel = 1;
+    uint32_t vChunkStep = RKDA_R2_DEFAULT_VCHUNK_STEP;
     ge::DataType stateDtype = ge::DT_BF16;
     ge::DataType gateDtype = ge::DT_FLOAT;
     ge::DataType betaDtype = ge::DT_FLOAT;
@@ -152,6 +159,14 @@ public:
                         return ge::GRAPH_FAILED);
         }
         return ge::GRAPH_SUCCESS;
+    }
+
+    // R2: vStep (and therefore vChunkNum) is only known after ProcessUb, while the
+    // initial block dim is computed by ProcessShapes. Refresh it with the final task
+    // count before PostTiling calls SetBlockDim. With R2 off this is a no-op result.
+    void RefreshBlockDimAfterUb(RecurrentKdaTilingData &tiling) const
+    {
+        UpdateDynamicBlockDimByTaskUnits(tiling);
     }
 
 private:
@@ -591,6 +606,9 @@ private:
         tiling.outputFinalState = ctx_.outputFinalState;
         tiling.inplaceFinalState = ctx_.inplaceFinalState;
         tiling.storeStateEveryToken = ctx_.storeStateEveryToken;
+        // Default to the R1 two-dimensional task domain; FinalizeVStepFromUb
+        // overwrites this once the final vStep is known.
+        tiling.vChunkNum = 1;
         tiling.gateDtype = ctx_.gateDtype == ge::DT_FLOAT ? 0 : (ctx_.gateDtype == ge::DT_BF16 ? 1 : 2);
         tiling.betaDtype = ctx_.betaDtype == ge::DT_FLOAT ? 0 : (ctx_.betaDtype == ge::DT_BF16 ? 1 : 2);
         tiling.cuSeqlensDtype = ctx_.cuSeqlensDtype == ge::DT_INT32 ? 0 : 1;
@@ -621,7 +639,11 @@ private:
 
     void UpdateDynamicBlockDimByTaskUnits(RecurrentKdaTilingData &tiling) const
     {
-        uint64_t taskUnits = static_cast<uint64_t>(tiling.b) * static_cast<uint64_t>(tiling.nv);
+        // R2: the V dimension becomes an extra task dimension. vChunkNum is 1
+        // during ProcessShapes and is finalized by FinalizeVStepFromUb (R2 off
+        // keeps 1 for the whole tiling pass).
+        const uint64_t vChunkNum = tiling.vChunkNum == 0 ? 1U : tiling.vChunkNum;
+        uint64_t taskUnits = static_cast<uint64_t>(tiling.b) * static_cast<uint64_t>(tiling.nv) * vChunkNum;
         if (taskUnits == 0) {
             taskUnits = 1;
         }
@@ -785,6 +807,26 @@ private:
             return ge::GRAPH_FAILED;
         }
 
+        // R2 (A5 only): keep the UB-selected buffer profile, but cap vStep so the
+        // in-core serial V loop becomes vChunkNum independent tasks. A smaller
+        // vStep only reduces UB usage, so the selected profile stays within budget.
+        uint32_t vChunkNum = 1;
+        if (ctx_.isA5 != 0 && ctx_.enableVChunkParallel != 0 && tiling.dv > 0 &&
+            selected.vStep >= RKDA_R2_VCHUNK_ALIGN) {
+            constexpr uint32_t align = RKDA_R2_VCHUNK_ALIGN;
+            uint32_t targetStep = (ctx_.vChunkStep / align) * align;
+            if (targetStep < align) {
+                targetStep = align;
+            }
+            if (targetStep > tiling.dv) {
+                targetStep = (tiling.dv / align) * align;
+            }
+            if (targetStep >= static_cast<uint32_t>(RKDA_MAX_MTP) && targetStep < selected.vStep) {
+                selected.vStep = targetStep;
+            }
+            vChunkNum = static_cast<uint32_t>(Ops::Base::CeilDiv(tiling.dv, selected.vStep));
+        }
+
         int64_t queueCoeff = CalcVStepCoeff(aDk, selected.stateOutBufferNum, selected.attnOutBufferNum) -
                              CalcComputeUbCoeff(aDk);
         int64_t ubRestBytes = ubSize - ubCalcCtx.fixedUbBytes -
@@ -805,6 +847,7 @@ private:
         }
         tiling.ubCalSize = static_cast<uint32_t>(ctx_.ubSize);
         tiling.vStep = selected.vStep;
+        tiling.vChunkNum = vChunkNum == 0 ? 1U : vChunkNum;
         tiling.stateOutBufferNum = selected.stateOutBufferNum;
         tiling.attnOutBufferNum = selected.attnOutBufferNum;
         tiling.ubRestBytes = static_cast<uint32_t>(ubRestBytes);

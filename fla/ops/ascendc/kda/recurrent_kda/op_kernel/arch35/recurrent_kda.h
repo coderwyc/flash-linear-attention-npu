@@ -109,6 +109,8 @@ public:
         acceptedTokensDtype_ = tilingData->acceptedTokensDtype;
         useAddFoldReduce_ = (RKDA_ENABLE_ADD_FOLD_REDUCE != 0);
         vStep_ = tilingData->vStep;
+        vChunkNum_ = tilingData->vChunkNum == 0 ? 1U : tilingData->vChunkNum;
+        vChunkParallel_ = vChunkNum_ > 1;
         stateOutBufferNum_ = (tilingData->stateOutBufferNum == MAX_OUT_BUFFER_NUM) ? MAX_OUT_BUFFER_NUM : BUFFER_NUM;
         attnOutBufferNum_ = (tilingData->attnOutBufferNum == MAX_OUT_BUFFER_NUM) ? MAX_OUT_BUFFER_NUM : BUFFER_NUM;
         restUbSize_ = tilingData->ubRestBytes;
@@ -284,7 +286,8 @@ public:
             return;
         }
         uint64_t taskIdx = blockIdx;
-        uint64_t taskNum = B_ * NV_;
+        // R2: V chunks form a third task dimension. vChunkNum_ == 1 keeps the R1 domain.
+        uint64_t taskNum = static_cast<uint64_t>(B_) * NV_ * vChunkNum_;
         uint64_t taskStride = GetBlockNum();
         RKDATaskInfo currentTask{};
         RKDATaskInfo nextTask{};
@@ -300,8 +303,8 @@ public:
             CopyInBeta(currentTask.seq0, currentTask.seq1, currentTask.head);
             statePrefetched = ProcessHead(
                 currentTask.batch, currentTask.seq0, currentTask.seq1,
-                currentTask.head, currentTask.stateSlot, statePrefetched,
-                hasNextTask, nextTask.stateSlot, nextTask.head);
+                currentTask.head, currentTask.stateSlot, currentTask.vOffset, statePrefetched,
+                hasNextTask, nextTask.stateSlot, nextTask.head, nextTask.vOffset);
             if (!hasNextTask) {
                 break;
             }
@@ -322,6 +325,7 @@ private:
         uint64_t stateSlot;
         int64_t seq0;
         int64_t seq1;
+        uint64_t vOffset; // R2: first V column handled by this task (0 for R1).
     };
 
     __aicore__ inline bool PrepareNextTask(uint64_t &taskIdx, uint64_t taskNum, uint64_t taskStride,
@@ -331,7 +335,11 @@ private:
         while (taskIdx < taskNum) {
             uint64_t currentTaskIdx = taskIdx;
             taskIdx += taskStride;
-            uint64_t batch = currentTaskIdx / NV_;
+            // R2 three-dimensional work id: ((batch * NV) + head) * vChunkNum + vChunk.
+            // With vChunkNum_ == 1 this reduces to the original (batch, head) decoding.
+            uint64_t vChunk = currentTaskIdx % vChunkNum_;
+            uint64_t head = (currentTaskIdx / vChunkNum_) % NV_;
+            uint64_t batch = currentTaskIdx / (static_cast<uint64_t>(NV_) * vChunkNum_);
             int64_t seq0 = SequenceStart(batch);
             int64_t seq1 = SequenceEnd(batch);
             int64_t seqLen64 = seq1 - seq0;
@@ -349,10 +357,11 @@ private:
                 return false;
             }
             task.batch = batch;
-            task.head = currentTaskIdx % NV_;
+            task.head = head;
             task.stateSlot = stateSlot;
             task.seq0 = seq0;
             task.seq1 = seq1;
+            task.vOffset = vChunk * vStep_;
             return true;
         }
         return false;
@@ -1199,40 +1208,51 @@ private:
     }
 
     __aicore__ inline bool ProcessHead(uint64_t batchIdx, int64_t seq0, int64_t seq1,
-                                      uint64_t head_i, uint64_t stateSlot, bool statePrefetched,
-                                      bool hasNextTask, uint64_t nextStateSlot, uint64_t nextHead)
+                                      uint64_t head_i, uint64_t stateSlot, uint64_t vOffset,
+                                      bool statePrefetched, bool hasNextTask,
+                                      uint64_t nextStateSlot, uint64_t nextHead, uint64_t nextVOffset)
     {
         uint64_t qkHead = head_i / (NV_ / NK_);
         uint64_t qOffset = static_cast<uint64_t>(seq0) * queryTokenStride_ + qkHead * queryHeadStride_;
         uint64_t kOffset = static_cast<uint64_t>(seq0) * keyTokenStride_ + qkHead * keyHeadStride_;
-        uint64_t vOffset = static_cast<uint64_t>(seq0) * valueTokenStride_ + head_i * valueHeadStride_;
+        uint64_t vOffsetGm = static_cast<uint64_t>(seq0) * valueTokenStride_ + head_i * valueHeadStride_;
         uint64_t gateOffset = (static_cast<uint64_t>(seq0) * NV_ + head_i) * realK_;
         CopyInQKVGate(
-            qOffset, kOffset, vOffset, gateOffset, static_cast<int32_t>(seq1 - seq0), head_i);
+            qOffset, kOffset, vOffsetGm, gateOffset, static_cast<int32_t>(seq1 - seq0), head_i);
         if (realV_ == 0) {
             return false;
         }
-        uint64_t nextVOffset = statePrefetched ? vStep_ : 0;
+        // R2: one task owns exactly one v-chunk; R1 keeps the full in-core V loop.
+        // vEnd is also the hard boundary for the prefetch queue: a task must never
+        // prefetch a chunk that belongs to another task (another core).
+        uint64_t vBegin = vChunkParallel_ ? vOffset : 0;
+        uint64_t vEnd = vChunkParallel_ ?
+                        (vOffset + vStep_ < realV_ ? vOffset + vStep_ : static_cast<uint64_t>(realV_)) :
+                        static_cast<uint64_t>(realV_);
+        uint64_t prefetchVOffset = statePrefetched ? vBegin + vStep_ : vBegin;
         uint32_t queuedBufferNum = statePrefetched ? 1 : 0;
         for (uint32_t bufferIdx = queuedBufferNum;
-             bufferIdx < INPUT_BUFFER_NUM && nextVOffset < realV_; ++bufferIdx) {
-            uint32_t nextSingleV =
-                nextVOffset + vStep_ > realV_ ? realV_ - nextVOffset : vStep_;
-            PrefetchState(stateSlot, head_i, nextVOffset, nextSingleV);
-            nextVOffset += vStep_;
+             bufferIdx < INPUT_BUFFER_NUM && prefetchVOffset < vEnd; ++bufferIdx) {
+            uint32_t nextSingleV = prefetchVOffset + vStep_ > vEnd ?
+                                   static_cast<uint32_t>(vEnd - prefetchVOffset) : vStep_;
+            PrefetchState(stateSlot, head_i, prefetchVOffset, nextSingleV);
+            prefetchVOffset += vStep_;
         }
         bool nextStatePrefetched = false;
-        for (uint64_t v_i = 0; v_i < realV_; v_i += vStep_) {
+        for (uint64_t v_i = vBegin; v_i < vEnd; v_i += vStep_) {
             uint32_t curSingleV = v_i + vStep_ > realV_ ? realV_ - v_i : vStep_;
             LoadPrefetchedState(curSingleV);
-            if (nextVOffset < realV_) {
-                uint32_t nextSingleV =
-                    nextVOffset + vStep_ > realV_ ? realV_ - nextVOffset : vStep_;
-                PrefetchState(stateSlot, head_i, nextVOffset, nextSingleV);
-                nextVOffset += vStep_;
+            if (prefetchVOffset < vEnd) {
+                uint32_t nextSingleV = prefetchVOffset + vStep_ > vEnd ?
+                                       static_cast<uint32_t>(vEnd - prefetchVOffset) : vStep_;
+                PrefetchState(stateSlot, head_i, prefetchVOffset, nextSingleV);
+                prefetchVOffset += vStep_;
             } else if (hasNextTask && !nextStatePrefetched) {
-                uint32_t nextSingleV = realV_ > vStep_ ? vStep_ : realV_;
-                PrefetchState(nextStateSlot, nextHead, 0, nextSingleV);
+                // R2: the next task may be another v-chunk of the same head, so the
+                // cross-task prefetch must carry its V offset (R1 always used 0).
+                uint32_t nextSingleV = nextVOffset + vStep_ > realV_ ?
+                                       static_cast<uint32_t>(static_cast<uint64_t>(realV_) - nextVOffset) : vStep_;
+                PrefetchState(nextStateSlot, nextHead, nextVOffset, nextSingleV);
                 nextStatePrefetched = true;
             }
             uint64_t pendingAttnOffset = 0;
@@ -1360,6 +1380,7 @@ private:
     uint64_t stateOutStride2_;
     uint64_t stateOutStride3_;
     uint32_t vStep_;
+    uint32_t vChunkNum_;
     uint32_t stateOutBufferNum_;
     uint32_t attnOutBufferNum_;
     uint32_t restUbSize_;
@@ -1381,6 +1402,7 @@ private:
     bool stateVFirst_;
     bool shouldStoreState_;
     bool storeStateEveryToken_;
+    bool vChunkParallel_;
     bool useAddFoldReduce_;
     float beta_;
     float scale_;

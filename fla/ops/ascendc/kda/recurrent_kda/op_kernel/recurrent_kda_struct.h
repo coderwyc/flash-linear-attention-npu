@@ -74,6 +74,9 @@ struct alignas(8) RecurrentKdaTilingData {
     // R1 回退开关：1 时保持逐 token 写回 state 的旧行为（位级对齐基线），
     // 0 时启用状态合并回写（仅末 token 与 state 槽切换处写回）。默认 0。
     uint32_t storeStateEveryToken;
+    // R2 V 维任务划分数 = ceil(dv / vStep)。1 表示关闭 R2、保持旧二维任务域 B * H_v；
+    // >1 时 kernel 按 (batch, head, vChunk) 三维解码，每个任务只处理一个 v-chunk。
+    uint32_t vChunkNum;
 };
 #pragma pack(pop)
 
