@@ -74,7 +74,7 @@ void RecurrentKdaTiling::InitCompileInfo()
 }
 
 namespace {
-// Internal A/B switches for the R1/R2 optimization rounds. The public aclnn attrs
+// Internal A/B switches for the R1/R2/R3 optimization rounds. The public aclnn attrs
 // are intentionally unchanged; invalid or missing values fall back to defaults.
 uint32_t ReadEnvUint32(const char *name, uint32_t defaultValue, uint32_t minValue, uint32_t maxValue)
 {
@@ -186,9 +186,11 @@ RecurrentKdaTilingContext RecurrentKdaTiling::BuildProcessorContext() const
     ctx.outputFinalState = tilingData_.outputFinalState;
     ctx.inplaceFinalState = tilingData_.inplaceFinalState;
     ctx.storeStateEveryToken = ReadEnvUint32("RKDA_STORE_STATE_EVERY_TOKEN", 0, 0, 1);
-    ctx.enableVChunkParallel = ReadEnvUint32("RKDA_VCHUNK_PARALLEL", 1, 0, 1);
+    // 0 = V split off, 1 = occupancy-aware auto split (default), 2 = legacy fixed-width split.
+    ctx.enableVChunkParallel = ReadEnvUint32("RKDA_VCHUNK_PARALLEL", 1, 0, 2);
     ctx.vChunkStep = ReadEnvUint32("RKDA_VCHUNK_STEP", RKDA_R2_DEFAULT_VCHUNK_STEP,
                                    RKDA_R2_VCHUNK_ALIGN, 256);
+    ctx.fuseStatePasses = ReadEnvUint32("RKDA_FUSE_STATE_PASSES", 1, 0, 1);
     return ctx;
 }
 
@@ -432,6 +434,7 @@ void RecurrentKdaTiling::PrintTilingData()
     OP_LOGD(context_->GetNodeName(), "b: [%u]", tilingData_.b);
     OP_LOGD(context_->GetNodeName(), "vStep: [%u]", tilingData_.vStep);
     OP_LOGD(context_->GetNodeName(), "vChunkNum: [%u]", tilingData_.vChunkNum);
+    OP_LOGD(context_->GetNodeName(), "fuseStatePasses: [%u]", tilingData_.fuseStatePasses);
     OP_LOGD(context_->GetNodeName(), "stateOutBufferNum: [%u]", tilingData_.stateOutBufferNum);
     OP_LOGD(context_->GetNodeName(), "attnOutBufferNum: [%u]", tilingData_.attnOutBufferNum);
     OP_LOGD(context_->GetNodeName(), "scale: [%f]", tilingData_.scale);

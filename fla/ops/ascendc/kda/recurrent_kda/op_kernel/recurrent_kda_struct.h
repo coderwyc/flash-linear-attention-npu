@@ -77,6 +77,9 @@ struct alignas(8) RecurrentKdaTilingData {
     // R2 V 维任务划分数 = ceil(dv / vStep)。1 表示关闭 R2、保持旧二维任务域 B * H_v；
     // >1 时 kernel 按 (batch, head, vChunk) 三维解码，每个任务只处理一个 v-chunk。
     uint32_t vChunkNum;
+    // R3 融合开关：1 时 K==128 快路径用单遍融合状态步进（寄存器内广播 dot + MulAddDst），
+    // 0 时回到 R1 的两段式（DecayMatVecReduce128 + ProcessDeltaKQReduce128），逐位对齐基线。
+    uint32_t fuseStatePasses;
 };
 #pragma pack(pop)
 

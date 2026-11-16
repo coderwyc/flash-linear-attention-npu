@@ -65,11 +65,11 @@ bash tests/atk/run_test_cpu.sh -op=recurrent_kda -scope=gen_cases
 | 映射 | 现状 | 待办 |
 | --- | --- | --- |
 | 逻辑分支 → 精度 case id | `atk_recurrent_kda.json` 仅 1 个 case（id 0） | 按 `docs/design.md` §14.13 补 `H_v=2`、`ssm_state_indices` 一维/二维、varlen 空序列与尾块、`state_v_first` 两布局，并建立逐分支映射 |
-| 可达 TilingKey → mss case id | `atk_recurrent_kda_mss.json` 2 case：id 0 为原 `ascend910b` 用例；id 1 为 A5 `vChunkNum>1` 最小用例（case D shape，`B=1,T=8,H=1,HV=2,V=128`，默认 `vStep=32 → vChunkNum=4`）。`atk_recurrent_kda_longseq_mss.json` 仍为 1 case | R2 不产生新 TilingKey（`tilingKey_` 恒 0），但按 `target.md` §5 已补 id 1；**该用例须在 A5 设备上跑通 `-scope=mssanitizer` 后，方可进入正式验收** |
+| 可达 TilingKey → mss case id | `atk_recurrent_kda_mss.json` 2 case：id 0 为原 `ascend910b` 用例；id 1 为 A5 `vChunkNum>1` 最小用例（case D shape，`B=1,T=8,H=1,HV=2,V=128`，R3 自动规则 `vStep=16 → vChunkNum=8`；旧 R2 固定宽度开关下为 `vStep=32 → vChunkNum=4`）。`atk_recurrent_kda_longseq_mss.json` 仍为 1 case | R2 不产生新 TilingKey（`tilingKey_` 恒 0），但按 `target.md` §5 已补 id 1；**该用例须在 A5 设备上跑通 `-scope=mssanitizer` 后，方可进入正式验收** |
 
-R2 用例 id 1 的 `case_spec` 标记 `tiling_focus=R2 vChunkNum>1`、`review_status=draft_await_device_validation`；
-它同时覆盖 R2 的尾块、跨 task 预取链与多个 v-chunk 写 `out`/`final_state` 的分片边界。
-若设备上 `vStep` 因 UB 预算未收敛到 32，以 `docs/design.md` §15.3 的规则重算 `vChunkNum` 并更新本条说明。
+R3 用例 id 1 的 `case_spec` 标记 `tiling_focus=R3 vChunkNum>1`、`review_status=draft_await_device_validation`；
+它同时覆盖 V 切分的跨 task 预取链与多个 v-chunk 写 `out`/`final_state` 的分片边界，
+以及 R3 融合状态步进路径。若设备上 `vStep` 因 UB 预算未收敛，以 `docs/design.md` §16.2 的规则重算 `vChunkNum` 并更新本条说明。
 
 ### 设备侧校验门禁
 

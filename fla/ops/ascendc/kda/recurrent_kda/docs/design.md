@@ -381,3 +381,116 @@ R2 仍把已有的核内串行 v 循环并行化。
 
 - 不改 `arch22` kernel、不改公开 API/attr、不新增 TilingKey、不裁 v 输入搬运、
   不把 `S@k/S@q` 投 Cube（`target.md` §6 明令禁止）、不动 host 侧张量分配治理（另一轨 P0-1）。
+
+## 16. R3 融合状态步进 + 占用感知 V 切分（A5 only）
+
+### 16.1 R2 实测回归与归因
+
+R2（§15）在 case A（`B=1,T=8,H=8,HV=96,K=V=128`）上实测 **54.68 → 65.29 us（0.84x，
++19.4%）**，对照组 `chunk_kda_fwd` ±0.3%，精度与 R1 完全一致，属于纯性能回归。
+
+结构性原因（与实测方向一致）：
+
+1. **任务域本来就已占满核**：case A 的 `B × H_v = 96 > 56 AIV`，R1 的 make-span 已经是
+   2 个任务单位；V 切分只可能把 make-span 从 2.0 压到 1.75 个单位（最优 12.5%），
+   而 `vChunkNum = 4` 会让每个 head 的 q/k/v/gate/beta 准备与任务派发重复 4 次。
+2. 单个 v-chunk 任务很小（8 token × 32 行），每个任务的固定开销（QKV+gate 搬入与 Cast、
+   beta 搬入、state 预取等待、跨任务预取发布、pending 输出队列）无法被摊薄。
+   96→384 任务后这段固定开销按任务数线性放大。
+
+结论：**V 维切分只在 `B × H_v` 未占满 AIV 时才是净收益**（case B/C/D），
+对已饱和的 case A 必须保持 R1 的核内 V 循环。
+
+### 16.2 R3-A 占用感知 V 切分（host tiling）
+
+`FinalizeVStepFromUb` 的 V 切分规则改为：
+
+```text
+若 是A5 且 开关!=0 且 dv>0：
+  maxChunks = dv / 16
+  若 开关==2（旧 R2，手工 A/B）：
+      vStep = clamp(向下对齐 16 的 vChunkStep, [16, dv]，且 < UB 选定 vStep)
+      vChunkNum = ceil(dv / vStep)
+  否则（开关==1，默认自动）：
+      若 B*H_v < AIV：
+          limit = min(AIV / (B*H_v), maxChunks)
+          chunk = 不超过 limit 的最大 2 的幂
+          while chunk>1 且 dv/chunk > UB 选定 vStep：chunk /= 2
+      若 chunk>1：vChunkNum = chunk；vStep = dv / chunk（≤ UB 选定 vStep，预算只减不增）
+```
+
+- 2 的幂 + `dv ∈ {128, 256}` 保证 `dv / chunk` 整除且 ≥16，相邻 v-chunk 的
+  `out`/`state` GM 写窗口仍落在 16 元素（FP32 64B / BF16 32B）边界。
+- 每个任务恰好拥有一个 v-chunk，因此 chunk 宽度必须 ≤ UB 选定 vStep（buffer profile
+  按该 vStep 分配）；不满足时把 chunk 减半，最坏退化为 R1 核内 V 循环。
+- 各 case 结果（AIV=56，`dv=128`）：
+
+| case | B×H_v | R1 轮次 | R3 vChunkNum / vStep | R3 任务数 / 轮次 |
+| --- | ---: | ---: | --- | --- |
+| A | 96 | 2 | 1 / 64（UB 选定值） | 96 / 2（与 R1 相同） |
+| B | 8 | 1 | 4 / 32 | 32 / 1 |
+| C | 6 | 1 | 8 / 16 | 48 / 1 |
+| D | 2 | 1 | 8 / 16 | 16 / 1 |
+
+case A 不再切分（恢复 R1 的单任务成本），B/C/D 用切分创造原本不存在的并行度。
+
+### 16.3 R3-B 融合状态步进（kernel，K==128 快路径）
+
+R1/R2 的每个 token 走两遍 V 行循环：
+
+1. `DecayMatVecReduce128`：读 state → 乘 gate → 乘 k → ReduceSum，**写回 decayed state** 与 dot；
+2. `ProcessDeltaKQReduce128`：读回 dot 广播、读回 state → 乘 beta 得 delta → `state += delta*k`
+   → 乘 q → ReduceSum，再写回 state。
+
+两遍之间有一次 `PipeBarrier<PIPE_V>`。以 case A 计（8 token × 2 chunk × 64 行 = 1024 次行步进，
+单任务 27.3 us / 1.65 GHz ≈ 44 cycle/行），该循环是纯粹的指令吞吐瓶颈。
+
+R3 用单遍寄存器常驻实现（`FusedStateStep128`）：
+
+- state 每次 token **只读一次、只写一次**，decayed state 与更新后的 state 都在寄存器中传递；
+- 每行的 dot 用 `ReduceSum` + `Duplicate(dot, dot, mask)` **在寄存器内广播**，去掉
+  「store 标量 → BRC 读回」的 UB 往返（该模式与 `arch35/recurrent_gated_delta_rule`
+  的已验证实现一致）；
+- rank-1 更新与点积累加改用 `MulAddDst`；
+- 每次迭代处理 **2 个 V 行**，两条独立依赖链并行喂满向量流水；行数为奇数时走单行尾处理。
+
+每行指令数从约 28 降到约 17（-40%），且每 token 少一次 `PipeBarrier` 与一次
+state UB 往返。**这是指令数口径的预期，不是实测结论。**
+
+**数值口径**：`MulAddDst` 为单次舍入的乘加，与 R1/R2 的 `Mul + Add` 存在 FP32 ULP 级差异；
+算术顺序、归约顺序与 `NeedStore` 判定不变，bf16 输出在 `KDA_FORWARD_VALIDATION_REPORT.md`
+的 abs/rel/cos 容差内。需要逐位复核 R1 时用 `RKDA_FUSE_STATE_PASSES=0`
+（同一二进制）回到两段式路径。
+
+### 16.4 开关与单变量门禁
+
+| 环境变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `RKDA_FUSE_STATE_PASSES` | `1` | `0` 关闭融合，回到 R1 两段式（逐位对齐） |
+| `RKDA_VCHUNK_PARALLEL` | `1` | `0` 关闭 V 切分；`1` 占用感知自动切分；`2` 旧 R2 固定宽度切分 |
+| `RKDA_VCHUNK_STEP` | `32` | 仅开关=2 生效的固定 chunk 宽度 |
+| `RKDA_STORE_STATE_EVERY_TOKEN` | `0` | R1 回退开关 |
+
+单变量对照：
+- 融合收益：`RKDA_FUSE_STATE_PASSES=1` ↔ `0`（V 切分都取自动）；
+- 切分收益：`RKDA_VCHUNK_PARALLEL=0` ↔ `1`（融合都开）。
+两项必须分别记录，不得合并汇报。
+
+### 16.5 验证门禁（本轮尚无设备实测）
+
+1. case A–D 逐 case 采 `op_summary Task Duration(us)`（5 预热 + ≥10 采样），
+   先用同一二进制做 §16.4 的两组单变量对照。
+2. `out/final_state` 按 `KDA_FORWARD_VALIDATION_REPORT.md` 的 abs/rel/cos 比对；
+   另跑 §14 的 5/5 语义边界（inplace、槽切换、varlen 空段、`output_final_state=False`、
+   K-first/V-first 与 FP32/BF16 state）。
+3. `atk_recurrent_kda_mss.json` id 1 在自动规则下为 `vChunkNum=8 / vStep=16`（case D shape），
+   须在设备上跑通 `-scope=mssanitizer`；本实现不产生新 TilingKey（`tilingKey_` 恒 0）。
+4. case A 的达标判定：R3 只作用于 kernel 内部；若测量口径是端到端 wall clock，
+   固定 host/launch 开销会稀释 kernel 收益，须以 `Task Duration(us)` 为准。
+
+### 16.6 明确不做
+
+- 不改 `arch22`、不改公开 API/attr/aclnn 链路、不新增 TilingKey；
+- 不把 `S@k/S@q` 投 Cube；不改 host 侧张量分配；
+- 不改变 `NeedStore` 语义与 state 槽写回规则；
+- 本轮不改 `CopyInQKVGate` 的按 chunk 重复搬入（仅在 `B*H_v < AIV` 的 case B/C/D 生效）。

@@ -89,9 +89,13 @@ struct RecurrentKdaTilingContext {
     uint32_t inplaceFinalState = 1;
     // R1 回退开关：1 时逐 token 写回 state，0 时状态合并回写。默认 0（启用合并回写）。
     uint32_t storeStateEveryToken = 0;
-    // R2 开关与 v-chunk 宽度（仅 A5 生效）。vChunkNum=1 等价于关闭 R2。
+    // R2/R3 开关与 v-chunk 宽度（仅 A5 生效）。vChunkNum=1 等价于关闭 V 维切分。
+    // 0 = 关闭；1 = 占用感知自动切分（默认，仅在 B * H_v 未占满 AIV 时切）；
+    // 2 = 旧 R2 行为（固定 vChunkStep 宽度，始终切分），仅供单变量 A/B。
     uint32_t enableVChunkParallel = 1;
     uint32_t vChunkStep = RKDA_R2_DEFAULT_VCHUNK_STEP;
+    // R3 K==128 融合状态步进开关（1 = 融合，0 = 逐位对齐的两段式）。
+    uint32_t fuseStatePasses = 1;
     ge::DataType stateDtype = ge::DT_BF16;
     ge::DataType gateDtype = ge::DT_FLOAT;
     ge::DataType betaDtype = ge::DT_FLOAT;
@@ -609,6 +613,7 @@ private:
         // Default to the R1 two-dimensional task domain; FinalizeVStepFromUb
         // overwrites this once the final vStep is known.
         tiling.vChunkNum = 1;
+        tiling.fuseStatePasses = ctx_.fuseStatePasses;
         tiling.gateDtype = ctx_.gateDtype == ge::DT_FLOAT ? 0 : (ctx_.gateDtype == ge::DT_BF16 ? 1 : 2);
         tiling.betaDtype = ctx_.betaDtype == ge::DT_FLOAT ? 0 : (ctx_.betaDtype == ge::DT_BF16 ? 1 : 2);
         tiling.cuSeqlensDtype = ctx_.cuSeqlensDtype == ge::DT_INT32 ? 0 : 1;
@@ -807,24 +812,60 @@ private:
             return ge::GRAPH_FAILED;
         }
 
-        // R2 (A5 only): keep the UB-selected buffer profile, but cap vStep so the
-        // in-core serial V loop becomes vChunkNum independent tasks. A smaller
-        // vStep only reduces UB usage, so the selected profile stays within budget.
+        // R2/R3 (A5 only): V-axis task split. Each v-chunk repeats the per-head
+        // Q/K/V/gate/beta preparation and the cross-task dispatch, so splitting only
+        // pays off when the (batch, head) domain does not already fill every AIV core.
+        // Case A (B * H_v = 96 over 56 AIVs) therefore stays on the R1 in-core V loop;
+        // case B/C/D (8 / 6 / 2 tasks) gain real occupancy. Auto mode picks the largest
+        // power-of-two chunk count that covers the cores and divides dv, so every chunk
+        // keeps a 16-element-aligned GM write window and a chunk width >= RKDA_MAX_MTP.
         uint32_t vChunkNum = 1;
-        if (ctx_.isA5 != 0 && ctx_.enableVChunkParallel != 0 && tiling.dv > 0 &&
-            selected.vStep >= RKDA_R2_VCHUNK_ALIGN) {
+        if (ctx_.isA5 != 0 && ctx_.enableVChunkParallel != 0 && tiling.dv > 0) {
             constexpr uint32_t align = RKDA_R2_VCHUNK_ALIGN;
-            uint32_t targetStep = (ctx_.vChunkStep / align) * align;
-            if (targetStep < align) {
-                targetStep = align;
+            const uint32_t maxChunks = static_cast<uint32_t>(tiling.dv) / align;
+            if (ctx_.enableVChunkParallel >= 2) {
+                // Legacy R2 behaviour (manual single-variable A/B): fixed chunk width.
+                if (selected.vStep >= align) {
+                    uint32_t targetStep = (ctx_.vChunkStep / align) * align;
+                    if (targetStep < align) {
+                        targetStep = align;
+                    }
+                    if (targetStep > tiling.dv) {
+                        targetStep = (tiling.dv / align) * align;
+                    }
+                    if (targetStep >= static_cast<uint32_t>(RKDA_MAX_MTP) &&
+                        targetStep < selected.vStep) {
+                        selected.vStep = targetStep;
+                    }
+                    vChunkNum = static_cast<uint32_t>(Ops::Base::CeilDiv(tiling.dv, selected.vStep));
+                }
+            } else {
+                const uint64_t taskUnits =
+                    static_cast<uint64_t>(tiling.b) * static_cast<uint64_t>(tiling.nv);
+                const uint64_t aivNum = ctx_.aivNum > 0 ? ctx_.aivNum : 1;
+                uint32_t chunkNum = 1;
+                if (taskUnits > 0 && taskUnits < aivNum && maxChunks > 1) {
+                    uint64_t limit = aivNum / taskUnits;
+                    if (limit > maxChunks) {
+                        limit = maxChunks;
+                    }
+                    while ((static_cast<uint64_t>(chunkNum) << 1) <= limit) {
+                        chunkNum <<= 1;
+                    }
+                    // A task owns exactly one v-chunk, so the chunk width must not exceed
+                    // the UB-selected vStep (the buffer profile is sized by it).
+                    while (chunkNum > 1 &&
+                           (static_cast<uint32_t>(tiling.dv) / chunkNum) > selected.vStep) {
+                        chunkNum >>= 1;
+                    }
+                }
+                if (chunkNum > 1) {
+                    vChunkNum = chunkNum;
+                    // dv is a multiple of maxChunks (128 or 256 over 16), and chunkNum is a
+                    // power of two <= maxChunks, so dv / chunkNum is exact and 16-aligned.
+                    selected.vStep = static_cast<uint32_t>(tiling.dv) / chunkNum;
+                }
             }
-            if (targetStep > tiling.dv) {
-                targetStep = (tiling.dv / align) * align;
-            }
-            if (targetStep >= static_cast<uint32_t>(RKDA_MAX_MTP) && targetStep < selected.vStep) {
-                selected.vStep = targetStep;
-            }
-            vChunkNum = static_cast<uint32_t>(Ops::Base::CeilDiv(tiling.dv, selected.vStep));
         }
 
         int64_t queueCoeff = CalcVStepCoeff(aDk, selected.stateOutBufferNum, selected.attnOutBufferNum) -

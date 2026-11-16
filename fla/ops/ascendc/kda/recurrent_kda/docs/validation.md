@@ -74,3 +74,26 @@ B/C/D 全 case 基线与 1.20x 逐 case 达标；G2/G3/G6 属全 case 正式验�
 - `atk_recurrent_kda_mss.json` 已补 A5 `vChunkNum>1` 最小用例（id 1），
   待 `-scope=mssanitizer` 跑通；`docs/design.md` §15.7 列出完整验证门禁。
 - 本文 §3 的 1.10x 结论只属于 R1，**不得与 R2 收益合并汇报**。
+
+## 8. R3 状态（本轮：仅代码实现，无设备实测）
+
+R2 的 A5 实测为回归：case A `54.68 → 65.29 us`（0.84x / +19.4%），精度与 R1 完全一致，
+对照组 `chunk_kda_fwd` ±0.3%。据此本轮（R3，见 [design.md](design.md) §16）改两处：
+
+- **R3-A 占用感知 V 切分**：`B * H_v >= AIV`（case A：96 ≥ 56）时不再切分 V，
+  自动规则下 case A 的 `vChunkNum=1`、`vStep` 沿用 UB 选定值（与 R1 一致）；
+  case B/C/D 继续切分（`vChunkNum = 4/8/8`，任务数 32/48/16）。
+- **R3-B 融合状态步进**（K==128）：单遍寄存器常驻更新，state 每 token 只读写一次，
+  dot 用寄存器 `Duplicate` 广播、rank-1 更新与点积累加用 `MulAddDst`，2 行/迭代。
+  热循环每行指令数约 28 → 17（指令数口径，非实测）。
+
+**口径注意**：R3-B 的 `MulAddDst` 为单次舍入乘加，与 R1/R2 存在 FP32 ULP 级差异；
+需要逐位对齐时用 `RKDA_FUSE_STATE_PASSES=0` 回到两段式。bf16 输出仍在既有 abs/rel/cos
+容差内，但**不得再声称「与 R1 逐位一致」**，除非该项关闭。
+
+- 未执行任何 A5 设备测试：case A–D 的 `Task Duration(us)`、精度、`-scope=mssanitizer`
+  与 1.20x 判定全部待设备侧完成。
+- 单变量开关：`RKDA_FUSE_STATE_PASSES`（1/0）与 `RKDA_VCHUNK_PARALLEL`
+  （0 关 / 1 自动 / 2 旧 R2 固定宽度），两组对照分别记录，不与 R1/R2 收益混算。
+- mss 用例 id 1（case D shape）自动规则下为 `vStep=16 / vChunkNum=8`，仍覆盖 `vChunkNum>1` 分支。
+- 本文 §3 的 R1 1.10x 与 §7 的 R2 结论保持不变；R3 收益待测，尚无任何性能结论。
