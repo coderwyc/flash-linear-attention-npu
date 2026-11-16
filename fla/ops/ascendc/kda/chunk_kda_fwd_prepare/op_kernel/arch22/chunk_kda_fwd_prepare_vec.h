@@ -694,6 +694,8 @@ private:
         AscendC::PipeBarrier<PIPE_V>();
         AscendC::Brcb(bank, gathered, static_cast<uint8_t>(count * 8), {1, 8});
         AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Muls(bank, bank, -1.0F, count * 512);
+        AscendC::PipeBarrier<PIPE_V>();
     }
 
     __aicore__ inline void SolveLeavesRightLookingBatched(
@@ -706,15 +708,11 @@ private:
         uint32_t topRows, uint32_t bottomRows)
     {
         constexpr uint32_t kLeaf = 32;
-        constexpr uint8_t kLeafRepStride =
-            static_cast<uint8_t>(kLeaf * sizeof(float) / 32);
         if (topRows < 2) {
             return;
         }
         auto offsets = raw[64].template ReinterpretCast<int32_t>();
         auto gathered = raw[1024];
-        auto prod0 = raw[2048];
-        auto prod1 = raw[3072];
         AscendC::CreateVecIndex(coeffOffsetInt, 0, 32);
         AscendC::PipeBarrier<PIPE_V>();
         AscendC::Muls(coeffOffsetInt, coeffOffsetInt, 256, 32);
@@ -737,29 +735,21 @@ private:
         for (uint32_t k = 0; k < steps; ++k) {
             auto coeff = coeffBanks[(k / 8) & 1][(k % 8) * 512];
             if (k + 1 < topRows) {
-                AscendC::Mul(prod0, x0[k * kLeaf], coeff[0], kLeaf,
-                             static_cast<uint8_t>(topRows - k - 1),
-                             {1, 1, 0, kLeafRepStride, 0, 1});
+                AscendC::MulAddDst(x0[(k + 1) * kLeaf], x0[k * kLeaf], coeff[0],
+                                   kLeaf, static_cast<uint8_t>(topRows - k - 1),
+                                   {1, 1, 0, 4, 0, 1});
             }
             if (k + 1 < bottomRows) {
-                AscendC::Mul(prod1, x1[k * kLeaf], coeff[kLeaf * 8], kLeaf,
-                             static_cast<uint8_t>(bottomRows - k - 1),
-                             {1, 1, 0, kLeafRepStride, 0, 1});
+                AscendC::MulAddDst(x1[(k + 1) * kLeaf], x1[k * kLeaf],
+                                   coeff[kLeaf * 8], kLeaf,
+                                   static_cast<uint8_t>(bottomRows - k - 1),
+                                   {1, 1, 0, 4, 0, 1});
             }
             if (k >= 15 && (k & 7) == 7 && k + 1 < steps) {
                 const uint32_t nextBegin = k + 1;
                 const uint32_t count = steps - nextBegin < 8 ? steps - nextBegin : 8;
                 PrepareCoefficientBatch(lkk, coeffOffsetInt, offsets, gathered,
                                         coeffBanks[(nextBegin / 8) & 1], nextBegin, count);
-            }
-            AscendC::PipeBarrier<PIPE_V>();
-            if (k + 1 < topRows) {
-                AscendC::Sub(x0[(k + 1) * kLeaf], x0[(k + 1) * kLeaf], prod0,
-                             static_cast<int32_t>((topRows - k - 1) * kLeaf));
-            }
-            if (k + 1 < bottomRows) {
-                AscendC::Sub(x1[(k + 1) * kLeaf], x1[(k + 1) * kLeaf], prod1,
-                             static_cast<int32_t>((bottomRows - k - 1) * kLeaf));
             }
             AscendC::PipeBarrier<PIPE_V>();
         }
