@@ -208,7 +208,7 @@ private:
             auto ub = ubBuf_.Get<uint8_t>();
             return ub[LocalBase(slot) + (ResidentDiagnostic() ? 32U * 1024U : STAGE1_IO_BASE)].template ReinterpretCast<bfloat16_t>();
         } else {
-            return io_[slot];
+            return io_[slot][0];
         }
     }
 
