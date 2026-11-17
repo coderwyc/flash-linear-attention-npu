@@ -605,6 +605,10 @@ private:
         // 可用（kg 槽在 ComputeStage2Head 的 L1→L0A 后 set，非 kg 槽在 S0 计
         // 算后 set），WaitFlag 不会阻塞 scalar。跨 work unit 边界不预取
         // （ROUND_DONE/ACK 收口语义不变）。
+        if constexpr (CompilePolicy::STATE_FP32 &&
+                      CompilePolicy::GATE_MODE == FwdHGateMode::KEY_GK && STATE_V_FIRST) {
+            return;
+        }
         const uint32_t nextChunk = chunk.chunk + 1U;
         if (nextChunk < unit.sequence.chunkCount) {
             const FwdHChunkSpan next = FwdHBuildChunk(unit.sequence, nextChunk);
