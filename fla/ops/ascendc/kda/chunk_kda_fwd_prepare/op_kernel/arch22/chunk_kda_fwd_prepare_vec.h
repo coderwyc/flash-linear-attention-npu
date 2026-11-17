@@ -853,6 +853,7 @@ private:
         auto gatherOffsets = offsets.template ReinterpretCast<uint32_t>();
         auto coeff0 = scratch;
         auto coeff1 = scratch[coeffLanes];
+        auto product = scratch[2 * coeffLanes];
         // This 992-byte staging region ends below the 28 KiB workspace limit.
         auto scalars = scratch[3 * coeffLanes];
         static_assert((3 * coeffLanes + scalarCount) * sizeof(float) <= 0x7000);
@@ -864,15 +865,17 @@ private:
             const uint32_t rows = n - k - 1;
             auto current = (k & 1U) == 0 ? coeff0 : coeff1;
             auto next = (k & 1U) == 0 ? coeff1 : coeff0;
-            AscendC::Muls(current, current, -1.0F, rows * packedWidth);
-            AscendC::PipeBarrier<PIPE_V>();
-            AscendC::MulAddDst(packed[(k + 1) * packedWidth], packed[k * packedWidth],
-                               current, packedWidth,
-                               static_cast<uint8_t>(rows), {1, 1, 1, 8, 0, 8});
+            AscendC::Mul(product, packed[k * packedWidth], current, packedWidth,
+                         static_cast<uint8_t>(rows), {1, 1, 1, 8, 0, 8});
             if (rows > 1) {
                 const uint32_t nextBase = (rowStride + 1) * (k + 1);
                 AscendC::Gather(scalars, lkk, gatherOffsets,
                                 nextBase * sizeof(float), (rows - 1) * 8);
+            }
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Sub(packed[(k + 1) * packedWidth], packed[(k + 1) * packedWidth],
+                         product, static_cast<int32_t>(rows * packedWidth));
+            if (rows > 1) {
                 AscendC::Brcb(next, scalars, static_cast<uint8_t>(rows - 1), {1, 8});
             }
             AscendC::PipeBarrier<PIPE_V>();
