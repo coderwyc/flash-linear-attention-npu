@@ -759,6 +759,7 @@ private:
                 PrepareCoefficientBatch(lkk, coeffOffsetInt, offsets, gathered,
                                         coeffBanks[(nextBegin / 8) & 1], nextBegin, count);
             }
+            AscendC::PipeBarrier<PIPE_V>();
         }
     }
 
