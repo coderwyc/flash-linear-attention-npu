@@ -1472,11 +1472,24 @@ private:
         // q00=X0、q01=0、q11=X1；q10 留给 C5 的 negX1@T。
         AscendC::Duplicate(akkPack, static_cast<bfloat16_t>(0), 4096);
         AscendC::PipeBarrier<PIPE_V>();
-        if (topRows > 0) {
-            AscendC::Cast(akkPack, leaf0, AscendC::RoundMode::CAST_RINT, uint64_t(32), static_cast<uint8_t>(topRows), {1, 1, 4, 4});
-        }
-        if (bottomRows > 0) {
-            AscendC::Cast(akkPack[32 * Shape::kChunkRows + 32], leaf1, AscendC::RoundMode::CAST_RINT, uint64_t(32), static_cast<uint8_t>(bottomRows), {1, 1, 4, 4});
+        if (validRows == Shape::kChunkRows) {
+            if (topRows > 0) {
+                AscendC::Cast(akkPack, leaf0, AscendC::RoundMode::CAST_RINT, uint64_t(32), static_cast<uint8_t>(topRows), {1, 1, 4, 4});
+            }
+            if (bottomRows > 0) {
+                AscendC::Cast(akkPack[32 * Shape::kChunkRows + 32], leaf1, AscendC::RoundMode::CAST_RINT, uint64_t(32), static_cast<uint8_t>(bottomRows), {1, 1, 4, 4});
+            }
+        } else {
+            for (uint32_t row = 0; row < topRows; ++row) {
+                AscendC::Cast(akkPack[row * Shape::kChunkRows],
+                              x0[row * 32], AscendC::RoundMode::CAST_RINT, 32);
+                AscendC::PipeBarrier<PIPE_V>();
+            }
+            for (uint32_t row = 0; row < bottomRows; ++row) {
+                AscendC::Cast(akkPack[(row + 32) * Shape::kChunkRows + 32],
+                              x1[row * 32], AscendC::RoundMode::CAST_RINT, 32);
+                AscendC::PipeBarrier<PIPE_V>();
+            }
         }
         AscendC::PipeBarrier<PIPE_V>();
     }
