@@ -118,8 +118,8 @@ private:
     using PType = std::conditional_t<CompilePolicy::STATE_FP32, float, bfloat16_t>;
     static constexpr uint32_t TILE_ROWS = 8;
     static constexpr uint32_t TILE_ELEMENTS = TILE_ROWS * FWD_H_V;
-    static constexpr bool WIDE_FP32_KEY = CompilePolicy::STATE_FP32 &&
-        CompilePolicy::GATE_MODE == FwdHGateMode::KEY_GK && STATE_V_FIRST;
+    // The source tile64 path is not enabled in this merge.
+    static constexpr bool WIDE_FP32_KEY = false;
     static constexpr uint32_t LOCAL_SLOT_BYTES = (WIDE_FP32_KEY ? 96 : 32) * 1024;
     static constexpr uint32_t LOCAL0_BASE = 0;
     static constexpr uint32_t LOCAL1_BASE = LOCAL_SLOT_BYTES;
@@ -163,8 +163,7 @@ private:
     // raw P [0,32 KiB), FP32 calc [32,64 KiB), BF16 IO [64,80 KiB).
     // The old cast/right/scalar-gate buffers in those ranges are unused in
     // this FP32/key-gated policy. The generic policies retain their layout.
-    static constexpr bool STAGE1_TILE64 = CompilePolicy::STATE_FP32 &&
-        CompilePolicy::GATE_MODE == FwdHGateMode::KEY_GK && STATE_V_FIRST;
+    static constexpr bool STAGE1_TILE64 = WIDE_FP32_KEY;
     static constexpr uint32_t STAGE1_TILE_ROWS = STAGE1_TILE64 ? 64 : TILE_ROWS;
     static constexpr uint32_t STAGE1_CALC_BASE = 32 * 1024;
     static constexpr uint32_t STAGE1_IO_BASE = 64 * 1024;
@@ -910,7 +909,7 @@ private:
                                               const FwdHChunkSpan &chunk,
                                               const FwdHHeadBinding &head)
     {
-        if constexpr (CompilePolicy::STATE_FP32 &&
+        if constexpr (WIDE_FP32_KEY &&
                       CompilePolicy::GATE_MODE == FwdHGateMode::KEY_GK && STATE_V_FIRST) {
             PrefetchStage3Head64(unit, chunk, head);
             return;
@@ -1074,7 +1073,7 @@ private:
     {
         if (FwdHMode2PairHasHead(unit.headRound.activeHeadCount, pairSlot, aiv_)) {
             const FwdHHeadBinding &head = unit.headRound.heads[pairSlot * 2U + aiv_];
-            if constexpr (CompilePolicy::STATE_FP32 &&
+            if constexpr (WIDE_FP32_KEY &&
                           CompilePolicy::GATE_MODE == FwdHGateMode::KEY_GK && STATE_V_FIRST) {
                 writeH ? ConsumeStage3Head64<true>(unit, chunk, head)
                        : ConsumeStage3Head64<false>(unit, chunk, head);
