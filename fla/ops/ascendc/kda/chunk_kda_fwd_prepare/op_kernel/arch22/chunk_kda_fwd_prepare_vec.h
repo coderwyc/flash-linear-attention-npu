@@ -1453,9 +1453,9 @@ private:
                           static_cast<int32_t>(Shape::kChunkRows * sizeof(float)),
                           coeffCount);
             AscendC::PipeBarrier<PIPE_V>();
-            // 双叶系数按8步一批生成，保留两个物理bank及跨批预取。
-            SolveLeavesRightLookingBatched(x0, x1, lkk, coeffOffsetInt, raw,
-                                           coeffBank0, coeffBank1, topRows, bottomRows);
+            auto coeffOffset = coeffOffsetInt.template ReinterpretCast<uint32_t>();
+            SolveLeavesRightLooking(x0, x1, lkk, coeffOffset, raw, negX1,
+                                    topRows, bottomRows, Shape::kChunkRows);
         }
         AscendC::PipeBarrier<PIPE_V>();
         // B 已在解包 rawAkk 时直接写入；其余行保持零。
