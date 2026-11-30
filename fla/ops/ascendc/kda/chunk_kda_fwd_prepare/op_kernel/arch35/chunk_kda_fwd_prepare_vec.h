@@ -20,6 +20,7 @@
 
 #include <type_traits>
 
+#include "c_api/asc_simd.h"
 #include "catlass/arch/arch.hpp"
 #include "catlass/arch/resource.hpp"
 #include "kernel_operator.h"
@@ -1047,7 +1048,7 @@ private:
                 // 本组的装载+VF 与上一组 C7 重叠。
                 StageV0(chunk, valueHead, localHead, localSlot);
                 StageV1(chunk, localHead, localSlot);
-                // V1 的 72 KiB score payload 已经写入 workspace。
+                // 等 V1 的分数操作数搬出完成后，再通知 C2。
                 AscendC::CrossCoreSetFlag<0x4, PIPE_MTE3>(
                     kAivToAicPayloadReadyFlagId[localSlot]);
             }
@@ -1273,6 +1274,22 @@ private:
         AscendC::Mutex::Unlock<PIPE_MTE3>(mutex);
     }
 
+    __aicore__ inline void CopyScoreNdToL1(
+        const AscendC::LocalTensor<bfloat16_t> &dst,
+        const AscendC::LocalTensor<bfloat16_t> &src, uint16_t rows)
+    {
+        constexpr uint16_t kC0 = 32 / sizeof(bfloat16_t);
+        constexpr uint16_t kColumnBlocks = Shape::kHeadDim / kC0;
+        auto *srcAddr = reinterpret_cast<__ubuf__ bfloat16_t *>(src.GetPhyAddr());
+        auto *dstAddr = reinterpret_cast<__cbuf__ bfloat16_t *>(dst.GetPhyAddr());
+        // 每次从 ND 的所有行取同一个 32B 列块，直接紧凑写成一个 NZ 平面。
+        for (uint16_t colBlock = 0; colBlock < kColumnBlocks; ++colBlock) {
+            asc_copy_ub2l1(dstAddr + colBlock * rows * kC0,
+                           srcAddr + colBlock * kC0,
+                           rows, 1, kColumnBlocks - 1, 0);
+        }
+    }
+
     __aicore__ inline void StageV1(const ChunkRange &chunk,
                                     uint32_t localHead,
                                     uint32_t localSlot)
@@ -1303,6 +1320,26 @@ private:
             reinterpret_cast<__ubuf__ bfloat16_t *>(kMinus.GetPhyAddr()),
             static_cast<uint16_t>(chunk.validRows));
         AscendC::Mutex::Unlock<PIPE_V>(mutex);
+
+        if (chunk.validRows == Shape::kChunkRows) {
+            const uint32_t lane = L1::kHeadLane[localHead];
+            AscendC::Mutex::Lock<PIPE_MTE3>(mutex);
+            CopyScoreNdToL1(resource_.l1Buf.template GetBufferByByte<bfloat16_t>(
+                                lane + ScorePayload::kQPlus),
+                            qPlus, Shape::kChunkRows);
+            CopyScoreNdToL1(resource_.l1Buf.template GetBufferByByte<bfloat16_t>(
+                                lane + ScorePayload::kKPlus),
+                            kPlus, Shape::kChunkRows);
+            for (uint32_t band = 0; band < Shape::kSubChunkCount; ++band) {
+                const uint32_t offset = ScorePayload::kKMinus[band];
+                CopyScoreNdToL1(resource_.l1Buf.template GetBufferByByte<bfloat16_t>(
+                                    lane + offset),
+                                kMinus[(offset - ScorePayload::kKMinus[0]) / sizeof(bfloat16_t)],
+                                Shape::kPrefixRows[band]);
+            }
+            AscendC::Mutex::Unlock<PIPE_MTE3>(mutex);
+            return;
+        }
 
         AscendC::GlobalTensor<bfloat16_t> payload;
         payload.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(

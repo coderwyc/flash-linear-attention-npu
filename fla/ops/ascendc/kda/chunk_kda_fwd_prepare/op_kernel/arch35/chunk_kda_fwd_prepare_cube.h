@@ -172,8 +172,8 @@ private:
                 freeInitialized_[localHead] = true;
             }
 
-            // C2：逐 HEAD 等 V1 的 72 KiB 分数操作数。一次装入 L1 后，
-            // 尾块只提交有效 sub-chunk 的 32x128 @ 128xN MMAD。
+            // C2：等各 HEAD 的分数操作数，满块直接消费 L1，
+            // 尾块先从 workspace 搬入 L1。
             for (uint32_t localHead = 0;
                  localHead < Shape::kHeadsPerGroup; ++localHead) {
                 if (localHead >= activeHeads) {
@@ -244,9 +244,6 @@ private:
         const uint32_t localSlot = localHead % 2;
         const uint32_t l0cLane = localHead * 64 * 1024;
 
-        AscendC::GlobalTensor<bfloat16_t> payload;
-        payload.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(
-            args_.workspace + slot + Workspace::kPayload));
         // 每个矩阵直接绑定自己的 L1 字节基址，避免元素偏移与
         // LOAD_L1_2D 的地址编码单位混用。
         auto qPlusL1 = resource_.l1Buf.template GetBufferByByte<bfloat16_t>(
@@ -254,38 +251,47 @@ private:
         auto kPlusL1 = resource_.l1Buf.template GetBufferByByte<bfloat16_t>(
             lane + ScorePayload::kKPlus);
 
-        // Stage 入口把 Qplus、Kplus 和四个 Kminus 前缀一次性搬完，共 72 KiB。
-        // 这里的 DataCopy 是 GM(ND)->L1(NZ)，后面的四次 MMAD 不再读 GM。
-        AscendC::Mutex::Lock<PIPE_MTE2>(l1Mutex);
-        AscendC::Nd2NzParams qkCopy{};
-        qkCopy.ndNum = 1;
-        qkCopy.nValue = Shape::kChunkRows;
-        qkCopy.dValue = Shape::kHeadDim;
-        qkCopy.srcDValue = Shape::kHeadDim;
-        qkCopy.srcNdMatrixStride = 0;
-        qkCopy.dstNzNStride = 1;
-        qkCopy.dstNzC0Stride = Shape::kChunkRows;
-        qkCopy.dstNzMatrixStride = 0;
-        // BF16 zN 的 C0 为 16，dstNzC0Stride 以元素计，取常驻矩阵的 M。
-        AscendC::DataCopy(
-            qPlusL1,
-            payload[ScorePayload::kQPlus / sizeof(bfloat16_t)], qkCopy);
-        AscendC::DataCopy(
-            kPlusL1,
-            payload[ScorePayload::kKPlus / sizeof(bfloat16_t)], qkCopy);
-        for (uint32_t s = 0; s < Shape::kSubChunkCount; ++s) {
-            AscendC::Nd2NzParams prefixCopy = qkCopy;
-            prefixCopy.nValue = Shape::kPrefixRows[s];
-            prefixCopy.dstNzC0Stride = Shape::kPrefixRows[s];
-            auto kMinusL1 =
-                resource_.l1Buf.template GetBufferByByte<bfloat16_t>(
-                    lane + ScorePayload::kKMinus[s]);
+        if (chunk.validRows == Shape::kChunkRows) {
+            // ready 由 MTE2 消费，转交给 MTE1 后才可读取直写的 L1。
+            AscendC::SetFlag<AscendC::HardEvent::MTE2_MTE1>(EVENT_ID0);
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_MTE1>(EVENT_ID0);
+        } else {
+            AscendC::GlobalTensor<bfloat16_t> payload;
+            payload.SetGlobalBuffer(reinterpret_cast<__gm__ bfloat16_t *>(
+                args_.workspace + slot + Workspace::kPayload));
+            // Stage 入口把 Qplus、Kplus 和四个 Kminus 前缀一次性搬完，共 72 KiB。
+            // 这里的 DataCopy 是 GM(ND)->L1(NZ)，后面的四次 MMAD 不再读 GM。
+            AscendC::Mutex::Lock<PIPE_MTE2>(l1Mutex);
+            AscendC::Nd2NzParams qkCopy{};
+            qkCopy.ndNum = 1;
+            qkCopy.nValue = Shape::kChunkRows;
+            qkCopy.dValue = Shape::kHeadDim;
+            qkCopy.srcDValue = Shape::kHeadDim;
+            qkCopy.srcNdMatrixStride = 0;
+            qkCopy.dstNzNStride = 1;
+            qkCopy.dstNzC0Stride = Shape::kChunkRows;
+            qkCopy.dstNzMatrixStride = 0;
+            // BF16 zN 的 C0 为 16，dstNzC0Stride 以元素计，取常驻矩阵的 M。
             AscendC::DataCopy(
-                kMinusL1,
-                payload[ScorePayload::kKMinus[s] / sizeof(bfloat16_t)],
-                prefixCopy);
+                qPlusL1,
+                payload[ScorePayload::kQPlus / sizeof(bfloat16_t)], qkCopy);
+            AscendC::DataCopy(
+                kPlusL1,
+                payload[ScorePayload::kKPlus / sizeof(bfloat16_t)], qkCopy);
+            for (uint32_t s = 0; s < Shape::kSubChunkCount; ++s) {
+                AscendC::Nd2NzParams prefixCopy = qkCopy;
+                prefixCopy.nValue = Shape::kPrefixRows[s];
+                prefixCopy.dstNzC0Stride = Shape::kPrefixRows[s];
+                auto kMinusL1 =
+                    resource_.l1Buf.template GetBufferByByte<bfloat16_t>(
+                        lane + ScorePayload::kKMinus[s]);
+                AscendC::DataCopy(
+                    kMinusL1,
+                    payload[ScorePayload::kKMinus[s] / sizeof(bfloat16_t)],
+                    prefixCopy);
+            }
+            AscendC::Mutex::Unlock<PIPE_MTE2>(l1Mutex);
         }
-        AscendC::Mutex::Unlock<PIPE_MTE2>(l1Mutex);
 
         auto qkL0 =
             resource_.l0ABuf.template GetBufferByByte<bfloat16_t>(0);
@@ -656,10 +662,6 @@ private:
         AscendC::DataCopy(kBetaL1, kBetaRelay, rhsCopy);
         AscendC::DataCopy(vBetaL1, vBetaRelay, rhsCopy);
         AscendC::Mutex::Unlock<PIPE_MTE2>(l1Mutex);
-        // 两个 RHS 已完整进入 L1，后续 Cube 不再读取 workspace；立即归还
-        // 当前 slot，使下一组 V0/V1 与本组 C7 的 MMAD/Fixpipe 重叠。
-        AscendC::CrossCoreSetFlag<0x4, PIPE_MTE2>(
-            slotReusableFlagId);
 
         auto akkL0 = resource_.l0ABuf.template GetBufferByByte<bfloat16_t>(0);
         auto kBetaL0 =
@@ -700,6 +702,10 @@ private:
         AscendC::LoadData(vBetaL0, vBetaL1, loadRhs);
         AscendC::Mutex::Unlock<PIPE_MTE1>(operandMutex);
         AscendC::Mutex::Unlock<PIPE_MTE1>(l1Mutex);
+        // C7 的 RHS 和下一组 V1 的分数操作数复用同一 L1 lane。
+        // 等本次 MTE1 读完再归还，下一组可与本组 MMAD/Fixpipe 重叠。
+        AscendC::CrossCoreSetFlag<0x4, PIPE_MTE1>(
+            slotReusableFlagId);
 
         AscendC::MmadParams mmad{};
         mmad.m = m;

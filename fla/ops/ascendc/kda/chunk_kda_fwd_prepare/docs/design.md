@@ -135,6 +135,13 @@ L2 的输出档位用整档匹配，实际接受四种 mask：`none`（六个必
 四次 MMAD API 的 N 依次为 16、32、48、64，每次同时覆盖两个数学乘积。因此 full chunk
 是 4 次 MMAD 提交、8 个数学矩阵乘积，不是 16 次 `16x16` 独立提交。
 
+A5 满块的 V1 将 BF16 Qplus、Kplus 和四段 Kminus 直接写入 C2 的 L1 lane。
+`asc_copy_ub2l1` 每次跨行搬运一个 32 B 列块，写出紧凑的 NZ 平面。
+对行数为 M 的矩阵，ND 元素 `[row,col]` 对应 NZ 偏移
+`((col / 16) * M + row) * 16 + col % 16`。每个矩阵按原行数计算 NZ 步长。
+该路径沿用 V1 的 UB 地址和四个 L1 lane，无额外 UB 重排区。尾块沿用
+GM 中转及 C2 的 ND→NZ，GM workspace 分配保持一致。
+
 ## 5. 分核与 GVA
 
 Prepare 不存在 chunk 间依赖，Host 首先仅按 chunk 分核。只有 chunk work item 少于可用 AIC
@@ -177,6 +184,7 @@ Q/K head，也只允许 GVA 组首 owner 写 `q_hat/k_hat/q_rstd/k_rstd`，避�
   平台选择 slot 大小，A5 不预留 Arch22 的追加区。
 
 V1 payload 由 16 KiB Qplus、16 KiB Kplus 和 40 KiB Kminus prefix 组成，共 72 KiB。
+A5 满块的这部分数据直接进入 L1，原 GM 区间仍供尾块和后续阶段复用。
 
 ## 7. 同步
 
@@ -195,6 +203,11 @@ AIC: wait ready -> 消费 -> set free
 
 A5 在 AIC 视角使用 ready `0/1/16/17` 和 free `4/5/20/21`；A2/A3 mode2 pair wave使用
 ready `0/1` 和 free `2/3`。同一 flag ID 在上一代 set/wait 闭环后才复用，不依赖核启动顺序。
+
+A5 满块仍由 AIV MTE3 发布 V1 ready，AIC 的 MTE2 消费后以 `MTE2_MTE1` 事件交接给
+C2 的 L1 读取。C4 的 B 和 C7 的 RHS 会复用同一 L1 lane。C7 在 MTE1 读完 RHS 后
+发布 free，AIV 的 MTE3 等待该信号后才允许启动下一组的 workspace/L1 写入。尾块
+也使用该归还时机，以覆盖尾块后接满块。首轮预发布及 AIV 尾部排空继续使用原信号。
 
 C4 对全部 active head 先提交一轮，再提交 C5，使后续 head 的独立 C4 能进入流水。C4 把
 B/X0/negX1/Akk 搬入每 head 独立 L1 后即可归还 workspace payload，V6 可与 C4/C5 排空重叠。
