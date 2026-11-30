@@ -779,45 +779,6 @@ private:
         }
     }
 
-    __aicore__ inline void DecayMatVecReduce128(LocalTensor<float> &stateTensor,
-                                                const LocalTensor<float> &gateTensor,
-                                                const LocalTensor<float> &vecTensor,
-                                                LocalTensor<float> &dstTensor, uint32_t rows)
-    {
-        __ubuf__ float *stateAddr = (__ubuf__ float *)stateTensor.GetPhyAddr();
-        __ubuf__ float *gateAddr = (__ubuf__ float *)gateTensor.GetPhyAddr();
-        __ubuf__ float *vecAddr = (__ubuf__ float *)vecTensor.GetPhyAddr();
-        __ubuf__ float *dstAddr = (__ubuf__ float *)dstTensor.GetPhyAddr();
-        uint16_t rowNum = static_cast<uint16_t>(rows);
-        __VEC_SCOPE__
-        {
-            RegTensor<float> state0;
-            RegTensor<float> state1;
-            RegTensor<float> gate0;
-            RegTensor<float> gate1;
-            RegTensor<float> vec0;
-            RegTensor<float> vec1;
-            RegTensor<float> product0;
-            RegTensor<float> product1;
-            RegTensor<float> sum;
-            MaskReg pregFull = CreateMask<float, MaskPattern::ALL>();
-            DataCopy<float, LoadDist::DIST_DINTLV_B32>(gate0, gate1, gateAddr);
-            DataCopy<float, LoadDist::DIST_DINTLV_B32>(vec0, vec1, vecAddr);
-            for (uint16_t i = 0; i < rowNum; ++i) {
-                DataCopy<float, LoadDist::DIST_DINTLV_B32>(state0, state1, stateAddr + i * alignK_);
-                Mul(state0, state0, gate0, pregFull);
-                Mul(state1, state1, gate1, pregFull);
-                Mul(product0, state0, vec0, pregFull);
-                Mul(product1, state1, vec1, pregFull);
-                Add(product0, product0, product1, pregFull);
-                ReduceSum(sum, product0, pregFull);
-                DataCopy<float, StoreDist::DIST_INTLV_B32>(
-                    stateAddr + i * alignK_, state0, state1, pregFull);
-                DataCopy<float, StoreDist::DIST_FIRST_ELEMENT_B32>(dstAddr + i, sum, pregFull);
-            }
-        }
-    }
-
     __aicore__ inline void ProcessKQ(const LocalTensor<float> &cubeTensor, const LocalTensor<float> &vec1Tensor,
                                           LocalTensor<float> &dst1Tensor, const LocalTensor<float> &vec2Tensor,
                                           LocalTensor<float> &dst2Tensor, uint32_t rows)
@@ -857,30 +818,29 @@ private:
     }
 
     template <bool useSigmoid, bool allowNeg>
-    __aicore__ inline void ProcessDeltaKQReduce128(const LocalTensor<float> &dotTensor,
-                                                   const LocalTensor<float> &vTensor,
-                                                   const LocalTensor<float> &betaTensor,
-                                                   uint64_t betaOffset,
-                                                   const LocalTensor<float> &kTensor,
-                                                   LocalTensor<float> &stateTensor,
-                                                   const LocalTensor<float> &qTensor,
-                                                   LocalTensor<float> &attnTensor, uint32_t rows)
+    __aicore__ inline void ComputeStateStep128(const LocalTensor<float> &gateTensor,
+                                              const LocalTensor<float> &vTensor,
+                                              const LocalTensor<float> &kTensor,
+                                              const LocalTensor<float> &qTensor,
+                                              uint64_t betaOffset, uint32_t rows)
     {
-        __ubuf__ float *dotAddr = (__ubuf__ float *)dotTensor.GetPhyAddr();
+        __ubuf__ float *gateAddr = (__ubuf__ float *)gateTensor.GetPhyAddr();
         __ubuf__ float *vAddr = (__ubuf__ float *)vTensor.GetPhyAddr();
         uint64_t betaRowStride =
             betaDtype_ == 0 ? FP32_NUM_PER_BLOCK : BF16_NUM_PER_BLOCK;
-        __ubuf__ float *betaAddr = (__ubuf__ float *)betaTensor.GetPhyAddr() + betaOffset * betaRowStride;
+        __ubuf__ float *betaAddr = (__ubuf__ float *)betaInUb.GetPhyAddr() + betaOffset * betaRowStride;
         __ubuf__ float *kAddr = (__ubuf__ float *)kTensor.GetPhyAddr();
-        __ubuf__ float *stateAddr = (__ubuf__ float *)stateTensor.GetPhyAddr();
+        __ubuf__ float *stateAddr = (__ubuf__ float *)stateInUb.GetPhyAddr();
         __ubuf__ float *qAddr = (__ubuf__ float *)qTensor.GetPhyAddr();
-        __ubuf__ float *attnAddr = (__ubuf__ float *)attnTensor.GetPhyAddr();
+        __ubuf__ float *attnAddr = (__ubuf__ float *)attnInUb.GetPhyAddr();
         uint16_t rowNum = static_cast<uint16_t>(rows);
         __VEC_SCOPE__
         {
             RegTensor<float> delta;
             RegTensor<float> value;
             RegTensor<float> beta;
+            RegTensor<float> gate0;
+            RegTensor<float> gate1;
             RegTensor<float> k0;
             RegTensor<float> k1;
             RegTensor<float> q0;
@@ -891,10 +851,10 @@ private:
             RegTensor<float> dot0;
             RegTensor<float> dot1;
             RegTensor<float> sum;
-            RegTensor<float> one;
             MaskReg pregFull = CreateMask<float, MaskPattern::ALL>();
             DataCopy<float, LoadDist::DIST_BRC_B32>(beta, betaAddr);
             if constexpr (useSigmoid) {
+                RegTensor<float> one;
                 Muls(beta, beta, -1.0f, pregFull);
                 Exp(beta, beta, pregFull);
                 Adds(beta, beta, 1.0f, pregFull);
@@ -904,14 +864,25 @@ private:
                     Muls(beta, beta, 2.0f, pregFull);
                 }
             }
+            DataCopy<float, LoadDist::DIST_DINTLV_B32>(gate0, gate1, gateAddr);
             DataCopy<float, LoadDist::DIST_DINTLV_B32>(k0, k1, kAddr);
             DataCopy<float, LoadDist::DIST_DINTLV_B32>(q0, q1, qAddr);
             for (uint16_t i = 0; i < rowNum; ++i) {
-                DataCopy<float, LoadDist::DIST_BRC_B32>(delta, dotAddr + i);
+                __ubuf__ float *stateRow = stateAddr + i * TWO_V_LENGTH;
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(state0, state1, stateRow);
+                Mul(state0, state0, gate0, pregFull);
+                Mul(state1, state1, gate1, pregFull);
+
+                // Keep the original even/odd pairing before each reduction.
+                Mul(dot0, state0, k0, pregFull);
+                Mul(dot1, state1, k1, pregFull);
+                Add(dot0, dot0, dot1, pregFull);
+                ReduceSum(sum, dot0, pregFull);
+                Duplicate(delta, sum, pregFull);
                 DataCopy<float, LoadDist::DIST_BRC_B32>(value, vAddr + i);
                 Sub(delta, value, delta, pregFull);
                 Mul(delta, delta, beta, pregFull);
-                DataCopy<float, LoadDist::DIST_DINTLV_B32>(state0, state1, stateAddr + i * alignK_);
+
                 Mul(update, delta, k0, pregFull);
                 Add(state0, state0, update, pregFull);
                 Mul(dot0, state0, q0, pregFull);
@@ -922,36 +893,26 @@ private:
 
                 Add(dot0, dot0, dot1, pregFull);
                 ReduceSum(sum, dot0, pregFull);
-                DataCopy<float, StoreDist::DIST_INTLV_B32>(
-                    stateAddr + i * alignK_, state0, state1, pregFull);
+                DataCopy<float, StoreDist::DIST_INTLV_B32>(stateRow, state0, state1, pregFull);
                 DataCopy<float, StoreDist::DIST_FIRST_ELEMENT_B32>(attnAddr + i, sum, pregFull);
             }
         }
     }
 
-    __aicore__ inline void ProcessDeltaKQReduce128Dispatch(const LocalTensor<float> &dotTensor,
-                                                           const LocalTensor<float> &vTensor,
-                                                           const LocalTensor<float> &betaTensor,
-                                                           uint64_t betaOffset,
-                                                           const LocalTensor<float> &kTensor,
-                                                           LocalTensor<float> &stateTensor,
-                                                           const LocalTensor<float> &qTensor,
-                                                           LocalTensor<float> &attnTensor, uint32_t rows)
+    __aicore__ inline void ComputeStateStep128Dispatch(const LocalTensor<float> &gateTensor,
+                                                      const LocalTensor<float> &vTensor,
+                                                      const LocalTensor<float> &kTensor,
+                                                      const LocalTensor<float> &qTensor,
+                                                      uint64_t betaOffset, uint32_t rows)
     {
         if (useBetaSigmoid_) {
             if (allowNegEigval_) {
-                ProcessDeltaKQReduce128<true, true>(
-                    dotTensor, vTensor, betaTensor, betaOffset, kTensor,
-                    stateTensor, qTensor, attnTensor, rows);
+                ComputeStateStep128<true, true>(gateTensor, vTensor, kTensor, qTensor, betaOffset, rows);
             } else {
-                ProcessDeltaKQReduce128<true, false>(
-                    dotTensor, vTensor, betaTensor, betaOffset, kTensor,
-                    stateTensor, qTensor, attnTensor, rows);
+                ComputeStateStep128<true, false>(gateTensor, vTensor, kTensor, qTensor, betaOffset, rows);
             }
         } else {
-            ProcessDeltaKQReduce128<false, false>(
-                dotTensor, vTensor, betaTensor, betaOffset, kTensor,
-                stateTensor, qTensor, attnTensor, rows);
+            ComputeStateStep128<false, false>(gateTensor, vTensor, kTensor, qTensor, betaOffset, rows);
         }
     }
 
@@ -1034,21 +995,15 @@ private:
                                    uint64_t curVOffset, uint64_t betaOffset)
     {
         if (alignK_ == TWO_V_LENGTH) {
-            DecayMatVecReduce128(stateInUb, gateInUb[curQKOffset],
-                                 kInUb[curQKOffset], deltaInUb, curSingleV);
+            ComputeStateStep128Dispatch(gateInUb[curQKOffset], vInUb[curVOffset], kInUb[curQKOffset],
+                                        qInUb[curQKOffset], betaOffset, curSingleV);
         } else {
             MatVecMul(stateInUb, gateInUb[curQKOffset], stateInUb, curSingleV);
             AscendC::PipeBarrier<PIPE_V>();
             MatVecMul(stateInUb, kInUb[curQKOffset], broadTmpInUb, curSingleV);
             AscendC::PipeBarrier<PIPE_V>();
             ReduceSumDispatch(deltaInUb, broadTmpInUb, curSingleV);
-        }
-        AscendC::PipeBarrier<PIPE_V>();
-        if (alignK_ == TWO_V_LENGTH) {
-            ProcessDeltaKQReduce128Dispatch(deltaInUb, vInUb[curVOffset],
-                                    betaInUb, betaOffset, kInUb[curQKOffset], stateInUb,
-                                    qInUb[curQKOffset], attnInUb, curSingleV);
-        } else {
+            AscendC::PipeBarrier<PIPE_V>();
             Sub(deltaInUb, vInUb[curVOffset], deltaInUb, curSingleV);
             AscendC::PipeBarrier<PIPE_V>();
             Muls(deltaInUb, deltaInUb, beta_, curSingleV);
