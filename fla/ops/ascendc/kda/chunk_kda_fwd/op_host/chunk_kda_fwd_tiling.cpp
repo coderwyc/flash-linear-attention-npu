@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "log/log.h"
 #include "platform/soc_spec.h"
 #include <register/op_impl_registry.h>
 #include "arch35/chunk_kda_fwd_tiling_impl.h"
@@ -37,6 +38,7 @@ constexpr size_t ATTR_LOWER_BOUND_IDX = 4;
 constexpr size_t ATTR_USE_GATE_IDX = 5;
 constexpr size_t ATTR_STAGE_IDX = 7;
 constexpr int64_t KDA_STAGE_FULL = -1;
+constexpr int64_t KDA_STAGE_FWD_H = 2;
 constexpr int64_t KDA_STAGE_FINALIZE = 3;
 
 constexpr uint64_t KDA_ALIGN = 512;
@@ -388,6 +390,16 @@ ge::graphStatus Tiling4ChunkKdaFwd(gert::TilingContext *context)
     // single-buffer + WaitFlag<FIX_M> timing in the same binary. Default on.
     const char *l0cPpEnv = std::getenv("RKDA_FWDH_L0C_PINGPONG");
     tiling.set_l0cPingpong(l0cPpEnv == nullptr || std::strcmp(l0cPpEnv, "0") != 0);
+    // Only split dedicated A5 FwdH when every slice fits in a separate AIC workgroup.
+    const char *splitValueEnv = std::getenv("FLA_KDA_FWDH_V_SPLIT");
+    const bool splitFwdHValue = isAscend950 && stage == KDA_STAGE_FWD_H && isVarLen &&
+        useChunk64K128V128Template && qDesc->GetDataType() == ge::DT_BF16 &&
+        shape.vHeads <= (blockDim / 2) / seqNum &&
+        splitValueEnv != nullptr && std::strcmp(splitValueEnv, "1") == 0;
+    tiling.set_splitFwdHValue(splitFwdHValue);
+    if (stage == KDA_STAGE_FWD_H) {
+        OP_LOGD(context->GetNodeName(), "FwdH splitFwdHValue=%d", static_cast<int>(splitFwdHValue));
+    }
     tiling.SaveToBuffer(context->GetRawTilingData()->GetData(),
                         context->GetRawTilingData()->GetCapacity());
     context->GetRawTilingData()->SetDataSize(tiling.GetDataSize());

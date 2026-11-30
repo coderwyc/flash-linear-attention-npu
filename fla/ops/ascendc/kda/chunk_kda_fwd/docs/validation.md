@@ -1,0 +1,43 @@
+# A5 V1 FwdH V 维切分验证
+
+## 同二进制对照
+
+在 Ascend 950 上构建并安装同一套算子包。每轮启动新进程，以隔离 executor 和 tiling 缓存。
+
+```bash
+bash build.sh --pkg --soc=ascend950 --vendor_name=fla_npu --ops=chunk_kda_fwd
+```
+
+| `FLA_KDA_FWDH_V_SPLIT` | FwdH tiling 调试日志 | case F 的活动工作组 |
+| --- | --- | --- |
+| 未设置或 `0` | `splitFwdHValue=0` | 2 |
+| `1` | `splitFwdHValue=1` | 4 |
+
+case F 为 BF16、BNSD、B=1、T=16384、Hk=1、Hv=2、K=V=128、chunk size=64、
+`cu_seqlens=[0,16384]`。每个工作组递推 256 个 chunk。诊断运行核对四段 kernel 序列与
+tiling 日志。计时使用 `0 → 1 → 0`，固定其他环境变量、输入和输出档位。每轮预热 5 次，
+采集 10 次，报告 FwdH 和四阶段合计的 `op_summary.Task Duration(us)`，同时记录两次基线波动。
+
+## 本机验证
+
+- 使用宿主 C++ 编译真实 scheduler，按 AIC 和两侧 AIV 的入口模拟调度。518 组覆盖 F 的
+  工作组数、1 到 127 token 的序列、空序列、final state 开关、不同序列和 head 的覆盖、
+  GM 列偏移、workspace 槽位，以及未启用切分时的 dense 和 ping-pong 路径。
+- 256 组宿主搬运模拟使用实际状态拷贝函数生成的 GM/UB 参数，覆盖 1 到 64 行、16/32 位元素、
+  整列和双片，检查两片合并以及单片写回时的边界。
+- 按实际 tiling 条件检查 117,600 组组合，覆盖开关和架构、阶段、BF16、维度、变长与工作组容量的回退。
+  三项宿主测试均通过 ASan 和 UBSan。
+- 使用 Clang C++17 编译测试实际分派条件，覆盖 A5 key 1、key 2、未指定 key 和非 A5 四种配置。
+  切分模板只进入 A5 key 2 的 BF16 特化。macOS 的打包脚本停在 `/proc/cpuinfo` 检查，
+  本机也没有 `bisheng`，仍需在 Linux CANN 环境中完成设备编译。
+
+## 设备验收
+
+1. 在相同输入下逐位对照开关两档的 `attn_out`、`h`、`v_new` 和可选 `final_state`，
+   再对照 ATK CPU 标杆。精度用例确认进入 V1 专用 FwdH 阶段，覆盖两个及更多 chunk、
+   1/15/16/63 行短尾、混合变长和空段，以及 initial/final state 有无、`state_v_first` 两种布局。
+2. 对 case F 测量局部和整条 forward 时延。若 FwdH 改善偏小，使用时间线比较最慢工作组，
+   检查窄 N 的 Cube 耗时、W/K/g 的重复读和跨行 GM 搬运。使用 E（V2）、G（V1 dense）及
+   独立 GDN FwdH 回归共用路径。
+
+设备编译、NPU 精度与性能待验收。

@@ -70,6 +70,17 @@ h_next = exp2(gk_last) * h_prev + kg^T @ v_new
 arch35 路径复用与 `ChunkGatedDeltaRuleFwdH` 相同的数学实现；其他场景在 `ChunkKdaFwd` 内嵌
 共享 FwdH 实现。独立 GDN L0 原型继续保留给其他调用方，key-wise `gk` 固定使用 `exp2`。
 
+#### A5 V1 FwdH 的 V 维切分
+
+`FLA_KDA_FWDH_V_SPLIT=1` 可启用变长 BF16 专用阶段的 V 切分，要求 `BT=64`、`K=V=128`，
+且 `2 × seqNum × H_v` 不超过可用 AIC 工作组数。每个 `(sequence, value_head)` 形成两条
+独立任务，分别负责 `[0,64)` 和 `[64,128)`，各自保持原 chunk 顺序和组内 AIC/AIV 同步。
+两路 Cube 计算的 N 为 64。两片共享读取 W、K 和 gate，中间 workspace 按物理核与流水槽分配。
+
+`h`、`v_new` 和 initial/final state 的 GM 行跨度仍为 128。每个工作组搬运自身的 64 列，
+包括第一个 chunk 的状态快照与空序列的最终状态。未启用时使用整列调度。V2、V1 dense 和独立
+GDN 调用也使用整列调度。
+
 ### Finalize
 
 只读取 `qg_scaled/Aqk/v_new/h`，计算：
