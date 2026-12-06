@@ -100,6 +100,7 @@ public:
         allowNegEigval_ = (tilingData->allowNegEigval == 1);
         safeGate_ = (tilingData->safeGate == 1);
         stateVFirst_ = (tilingData->stateVFirst == 1);
+        batchL2NormFma_ = (tilingData->batchL2NormFma == 1);
         shouldStoreState_ = (tilingData->inplaceFinalState == 1 || tilingData->outputFinalState == 1);
         gateDtype_ = tilingData->gateDtype;
         betaDtype_ = tilingData->betaDtype;
@@ -521,6 +522,68 @@ private:
         }
     }
 
+    // Non-bit-exact A5 fast path: normalize Q and K rows in registers with zero
+    // SyncVToS stalls and fuse Q scaling (scale_ / norm) into the same pass.
+    __aicore__ inline void NormalizeQKAndScale128(LocalTensor<float> &qTensor,
+                                                  LocalTensor<float> &kTensor,
+                                                  int32_t seqLen, float scale)
+    {
+        __ubuf__ float *qAddr = (__ubuf__ float *)qTensor.GetPhyAddr();
+        __ubuf__ float *kAddr = (__ubuf__ float *)kTensor.GetPhyAddr();
+        uint16_t rowNum = static_cast<uint16_t>(seqLen);
+        __VEC_SCOPE__
+        {
+            RegTensor<float> q0;
+            RegTensor<float> q1;
+            RegTensor<float> k0;
+            RegTensor<float> k1;
+            RegTensor<float> qSq;
+            RegTensor<float> kSq;
+            RegTensor<float> qNorm;
+            RegTensor<float> kNorm;
+            RegTensor<float> qInvNorm;
+            RegTensor<float> kInvNorm;
+            RegTensor<float> qScale;
+            RegTensor<float> kScale;
+            RegTensor<float> one;
+            RegTensor<float> qScaleOne;
+            MaskReg pregFull = CreateMask<float, MaskPattern::ALL>();
+            uint32_t scalarCount = 1;
+            MaskReg maskFirst = UpdateMask<float>(scalarCount);
+            MaskReg qPosMask;
+            MaskReg kPosMask;
+            Duplicate(one, 1.0f, pregFull);
+            Duplicate(qScaleOne, scale, pregFull);
+            for (uint16_t row = 0; row < rowNum; ++row) {
+                uint32_t rowOffset = static_cast<uint32_t>(row) * alignK_;
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(q0, q1, qAddr + rowOffset);
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(k0, k1, kAddr + rowOffset);
+                Mul(qSq, q0, q0, pregFull);
+                Mul(kSq, k0, k0, pregFull);
+                MulAddDst(qSq, q1, q1, pregFull);
+                MulAddDst(kSq, k1, k1, pregFull);
+                ReduceSum(qNorm, qSq, pregFull);
+                ReduceSum(kNorm, kSq, pregFull);
+                Sqrt(qNorm, qNorm, maskFirst);
+                Sqrt(kNorm, kNorm, maskFirst);
+                CompareScalar<float, AscendC::CMPMODE::GT>(qPosMask, qNorm, 0.0f, maskFirst);
+                CompareScalar<float, AscendC::CMPMODE::GT>(kPosMask, kNorm, 0.0f, maskFirst);
+                Select(qNorm, qNorm, one, qPosMask);
+                Select(kNorm, kNorm, one, kPosMask);
+                Div(qInvNorm, qScaleOne, qNorm, maskFirst);
+                Div(kInvNorm, one, kNorm, maskFirst);
+                Duplicate(qScale, qInvNorm, pregFull);
+                Duplicate(kScale, kInvNorm, pregFull);
+                Mul(q0, q0, qScale, pregFull);
+                Mul(q1, q1, qScale, pregFull);
+                Mul(k0, k0, kScale, pregFull);
+                Mul(k1, k1, kScale, pregFull);
+                DataCopy<float, StoreDist::DIST_INTLV_B32>(qAddr + rowOffset, q0, q1, pregFull);
+                DataCopy<float, StoreDist::DIST_INTLV_B32>(kAddr + rowOffset, k0, k1, pregFull);
+            }
+        }
+    }
+
     __aicore__ inline void ApplyGateInKernel(uint64_t head, int32_t seqLen)
     {
         uint32_t total = static_cast<uint32_t>(seqLen) * alignK_;
@@ -630,11 +693,19 @@ private:
         Cast(vInUb, vLocal, AscendC::RoundMode::CAST_NONE, alignV_ * seqLen);
         AscendC::PipeBarrier<PIPE_V>();
         if (useQkL2norm_) {
-            NormalizeRows(qInUb, seqLen);
-            NormalizeRows(kInUb, seqLen);
+            if (batchL2NormFma_ && alignK_ == TWO_V_LENGTH) {
+                NormalizeQKAndScale128(qInUb, kInUb, seqLen, scale_);
+                AscendC::PipeBarrier<PIPE_V>();
+            } else {
+                NormalizeRows(qInUb, seqLen);
+                NormalizeRows(kInUb, seqLen);
+                Muls(qInUb, qInUb, scale_, seqLen * alignK_);
+                AscendC::PipeBarrier<PIPE_V>();
+            }
+        } else {
+            Muls(qInUb, qInUb, scale_, seqLen * alignK_);
+            AscendC::PipeBarrier<PIPE_V>();
         }
-        Muls(qInUb, qInUb, scale_, seqLen * alignK_);
-        AscendC::PipeBarrier<PIPE_V>();
         if (useGateInKernel_) {
             ApplyGateInKernel(head, seqLen);
         }
@@ -818,6 +889,68 @@ private:
         }
     }
 
+    __aicore__ inline void DecayMatVecReduce128Fast(LocalTensor<float> &stateTensor,
+                                                    const LocalTensor<float> &gateTensor,
+                                                    const LocalTensor<float> &vecTensor,
+                                                    LocalTensor<float> &dstTensor, uint32_t rows)
+    {
+        __ubuf__ float *stateAddr = (__ubuf__ float *)stateTensor.GetPhyAddr();
+        __ubuf__ float *gateAddr = (__ubuf__ float *)gateTensor.GetPhyAddr();
+        __ubuf__ float *vecAddr = (__ubuf__ float *)vecTensor.GetPhyAddr();
+        __ubuf__ float *dstAddr = (__ubuf__ float *)dstTensor.GetPhyAddr();
+        uint16_t rowNum = static_cast<uint16_t>(rows);
+        __VEC_SCOPE__
+        {
+            RegTensor<float> state0;
+            RegTensor<float> state1;
+            RegTensor<float> state2;
+            RegTensor<float> state3;
+            RegTensor<float> gate0;
+            RegTensor<float> gate1;
+            RegTensor<float> vec0;
+            RegTensor<float> vec1;
+            RegTensor<float> dot0;
+            RegTensor<float> dot2;
+            RegTensor<float> sum0;
+            RegTensor<float> sum1;
+            MaskReg pregFull = CreateMask<float, MaskPattern::ALL>();
+            DataCopy<float, LoadDist::DIST_DINTLV_B32>(gate0, gate1, gateAddr);
+            DataCopy<float, LoadDist::DIST_DINTLV_B32>(vec0, vec1, vecAddr);
+            uint16_t i = 0;
+            for (; i + 1 < rowNum; i += 2) {
+                uint32_t rowOffset0 = static_cast<uint32_t>(i) * alignK_;
+                uint32_t rowOffset1 = rowOffset0 + alignK_;
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(state0, state1, stateAddr + rowOffset0);
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(state2, state3, stateAddr + rowOffset1);
+                Mul(state0, state0, gate0, pregFull);
+                Mul(state2, state2, gate0, pregFull);
+                Mul(state1, state1, gate1, pregFull);
+                Mul(state3, state3, gate1, pregFull);
+                Mul(dot0, state0, vec0, pregFull);
+                Mul(dot2, state2, vec0, pregFull);
+                MulAddDst(dot0, state1, vec1, pregFull);
+                MulAddDst(dot2, state3, vec1, pregFull);
+                ReduceSum(sum0, dot0, pregFull);
+                ReduceSum(sum1, dot2, pregFull);
+                DataCopy<float, StoreDist::DIST_INTLV_B32>(stateAddr + rowOffset0, state0, state1, pregFull);
+                DataCopy<float, StoreDist::DIST_INTLV_B32>(stateAddr + rowOffset1, state2, state3, pregFull);
+                DataCopy<float, StoreDist::DIST_FIRST_ELEMENT_B32>(dstAddr + i, sum0, pregFull);
+                DataCopy<float, StoreDist::DIST_FIRST_ELEMENT_B32>(dstAddr + i + 1, sum1, pregFull);
+            }
+            if (i < rowNum) {
+                uint32_t rowOffset = static_cast<uint32_t>(i) * alignK_;
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(state0, state1, stateAddr + rowOffset);
+                Mul(state0, state0, gate0, pregFull);
+                Mul(state1, state1, gate1, pregFull);
+                Mul(dot0, state0, vec0, pregFull);
+                MulAddDst(dot0, state1, vec1, pregFull);
+                ReduceSum(sum0, dot0, pregFull);
+                DataCopy<float, StoreDist::DIST_INTLV_B32>(stateAddr + rowOffset, state0, state1, pregFull);
+                DataCopy<float, StoreDist::DIST_FIRST_ELEMENT_B32>(dstAddr + i, sum0, pregFull);
+            }
+        }
+    }
+
     __aicore__ inline void ProcessKQ(const LocalTensor<float> &cubeTensor, const LocalTensor<float> &vec1Tensor,
                                           LocalTensor<float> &dst1Tensor, const LocalTensor<float> &vec2Tensor,
                                           LocalTensor<float> &dst2Tensor, uint32_t rows)
@@ -929,6 +1062,112 @@ private:
         }
     }
 
+    template <bool useSigmoid, bool allowNeg>
+    __aicore__ inline void ProcessDeltaKQReduce128Fast(const LocalTensor<float> &dotTensor,
+                                                       const LocalTensor<float> &vTensor,
+                                                       const LocalTensor<float> &betaTensor,
+                                                       uint64_t betaOffset,
+                                                       const LocalTensor<float> &kTensor,
+                                                       LocalTensor<float> &stateTensor,
+                                                       const LocalTensor<float> &qTensor,
+                                                       LocalTensor<float> &attnTensor, uint32_t rows)
+    {
+        __ubuf__ float *dotAddr = (__ubuf__ float *)dotTensor.GetPhyAddr();
+        __ubuf__ float *vAddr = (__ubuf__ float *)vTensor.GetPhyAddr();
+        uint64_t betaRowStride =
+            betaDtype_ == 0 ? FP32_NUM_PER_BLOCK : BF16_NUM_PER_BLOCK;
+        __ubuf__ float *betaAddr = (__ubuf__ float *)betaTensor.GetPhyAddr() + betaOffset * betaRowStride;
+        __ubuf__ float *kAddr = (__ubuf__ float *)kTensor.GetPhyAddr();
+        __ubuf__ float *stateAddr = (__ubuf__ float *)stateTensor.GetPhyAddr();
+        __ubuf__ float *qAddr = (__ubuf__ float *)qTensor.GetPhyAddr();
+        __ubuf__ float *attnAddr = (__ubuf__ float *)attnTensor.GetPhyAddr();
+        uint16_t rowNum = static_cast<uint16_t>(rows);
+        __VEC_SCOPE__
+        {
+            RegTensor<float> delta0;
+            RegTensor<float> delta1;
+            RegTensor<float> value0;
+            RegTensor<float> value1;
+            RegTensor<float> beta;
+            RegTensor<float> updateKey0;
+            RegTensor<float> updateKey1;
+            RegTensor<float> q0;
+            RegTensor<float> q1;
+            RegTensor<float> state0;
+            RegTensor<float> state1;
+            RegTensor<float> state2;
+            RegTensor<float> state3;
+            RegTensor<float> dot0;
+            RegTensor<float> dot2;
+            RegTensor<float> sum0;
+            RegTensor<float> sum1;
+            RegTensor<float> one;
+            MaskReg pregFull = CreateMask<float, MaskPattern::ALL>();
+            DataCopy<float, LoadDist::DIST_BRC_B32>(beta, betaAddr);
+            if constexpr (useSigmoid) {
+                Muls(beta, beta, -1.0f, pregFull);
+                Exp(beta, beta, pregFull);
+                Adds(beta, beta, 1.0f, pregFull);
+                Duplicate(one, 1.0f);
+                Div(beta, one, beta, pregFull);
+                if constexpr (allowNeg) {
+                    Muls(beta, beta, 2.0f, pregFull);
+                }
+            }
+            DataCopy<float, LoadDist::DIST_DINTLV_B32>(updateKey0, updateKey1, kAddr);
+            DataCopy<float, LoadDist::DIST_DINTLV_B32>(q0, q1, qAddr);
+            // Pre-multiply beta * k once outside the V-row loop.
+            Mul(updateKey0, updateKey0, beta, pregFull);
+            Mul(updateKey1, updateKey1, beta, pregFull);
+            uint16_t i = 0;
+            for (; i + 1 < rowNum; i += 2) {
+                uint32_t rowOffset0 = static_cast<uint32_t>(i) * alignK_;
+                uint32_t rowOffset1 = rowOffset0 + alignK_;
+                DataCopy<float, LoadDist::DIST_BRC_B32>(delta0, dotAddr + i);
+                DataCopy<float, LoadDist::DIST_BRC_B32>(delta1, dotAddr + i + 1);
+                DataCopy<float, LoadDist::DIST_BRC_B32>(value0, vAddr + i);
+                DataCopy<float, LoadDist::DIST_BRC_B32>(value1, vAddr + i + 1);
+                Sub(delta0, value0, delta0, pregFull);
+                Sub(delta1, value1, delta1, pregFull);
+
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(state0, state1, stateAddr + rowOffset0);
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(state2, state3, stateAddr + rowOffset1);
+
+                MulAddDst(state0, delta0, updateKey0, pregFull);
+                MulAddDst(state2, delta1, updateKey0, pregFull);
+                MulAddDst(state1, delta0, updateKey1, pregFull);
+                MulAddDst(state3, delta1, updateKey1, pregFull);
+
+                Mul(dot0, state0, q0, pregFull);
+                Mul(dot2, state2, q0, pregFull);
+                MulAddDst(dot0, state1, q1, pregFull);
+                MulAddDst(dot2, state3, q1, pregFull);
+
+                ReduceSum(sum0, dot0, pregFull);
+                ReduceSum(sum1, dot2, pregFull);
+
+                DataCopy<float, StoreDist::DIST_INTLV_B32>(stateAddr + rowOffset0, state0, state1, pregFull);
+                DataCopy<float, StoreDist::DIST_INTLV_B32>(stateAddr + rowOffset1, state2, state3, pregFull);
+                DataCopy<float, StoreDist::DIST_FIRST_ELEMENT_B32>(attnAddr + i, sum0, pregFull);
+                DataCopy<float, StoreDist::DIST_FIRST_ELEMENT_B32>(attnAddr + i + 1, sum1, pregFull);
+            }
+            if (i < rowNum) {
+                uint32_t rowOffset = static_cast<uint32_t>(i) * alignK_;
+                DataCopy<float, LoadDist::DIST_BRC_B32>(delta0, dotAddr + i);
+                DataCopy<float, LoadDist::DIST_BRC_B32>(value0, vAddr + i);
+                Sub(delta0, value0, delta0, pregFull);
+                DataCopy<float, LoadDist::DIST_DINTLV_B32>(state0, state1, stateAddr + rowOffset);
+                MulAddDst(state0, delta0, updateKey0, pregFull);
+                MulAddDst(state1, delta0, updateKey1, pregFull);
+                Mul(dot0, state0, q0, pregFull);
+                MulAddDst(dot0, state1, q1, pregFull);
+                ReduceSum(sum0, dot0, pregFull);
+                DataCopy<float, StoreDist::DIST_INTLV_B32>(stateAddr + rowOffset, state0, state1, pregFull);
+                DataCopy<float, StoreDist::DIST_FIRST_ELEMENT_B32>(attnAddr + i, sum0, pregFull);
+            }
+        }
+    }
+
     __aicore__ inline void ProcessDeltaKQReduce128Dispatch(const LocalTensor<float> &dotTensor,
                                                            const LocalTensor<float> &vTensor,
                                                            const LocalTensor<float> &betaTensor,
@@ -938,6 +1177,24 @@ private:
                                                            const LocalTensor<float> &qTensor,
                                                            LocalTensor<float> &attnTensor, uint32_t rows)
     {
+        if (batchL2NormFma_) {
+            if (useBetaSigmoid_) {
+                if (allowNegEigval_) {
+                    ProcessDeltaKQReduce128Fast<true, true>(
+                        dotTensor, vTensor, betaTensor, betaOffset, kTensor,
+                        stateTensor, qTensor, attnTensor, rows);
+                } else {
+                    ProcessDeltaKQReduce128Fast<true, false>(
+                        dotTensor, vTensor, betaTensor, betaOffset, kTensor,
+                        stateTensor, qTensor, attnTensor, rows);
+                }
+            } else {
+                ProcessDeltaKQReduce128Fast<false, false>(
+                    dotTensor, vTensor, betaTensor, betaOffset, kTensor,
+                    stateTensor, qTensor, attnTensor, rows);
+            }
+            return;
+        }
         if (useBetaSigmoid_) {
             if (allowNegEigval_) {
                 ProcessDeltaKQReduce128<true, true>(
@@ -1034,8 +1291,13 @@ private:
                                    uint64_t curVOffset, uint64_t betaOffset)
     {
         if (alignK_ == TWO_V_LENGTH) {
-            DecayMatVecReduce128(stateInUb, gateInUb[curQKOffset],
-                                 kInUb[curQKOffset], deltaInUb, curSingleV);
+            if (batchL2NormFma_) {
+                DecayMatVecReduce128Fast(stateInUb, gateInUb[curQKOffset],
+                                         kInUb[curQKOffset], deltaInUb, curSingleV);
+            } else {
+                DecayMatVecReduce128(stateInUb, gateInUb[curQKOffset],
+                                     kInUb[curQKOffset], deltaInUb, curSingleV);
+            }
         } else {
             MatVecMul(stateInUb, gateInUb[curQKOffset], stateInUb, curSingleV);
             AscendC::PipeBarrier<PIPE_V>();
@@ -1356,6 +1618,7 @@ private:
     bool allowNegEigval_;
     bool safeGate_;
     bool stateVFirst_;
+    bool batchL2NormFma_;
     bool shouldStoreState_;
     bool useAddFoldReduce_;
     float beta_;

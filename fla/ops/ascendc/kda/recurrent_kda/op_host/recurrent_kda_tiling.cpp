@@ -20,6 +20,7 @@
 #include "register/op_def_registry.h"
 #include "tiling/platform/platform_ascendc.h"
 #include "tiling_base/tiling_templates_registry.h"
+#include <cstdlib>
 #include <cstring>
 
 namespace optiling {
@@ -73,6 +74,20 @@ void RecurrentKdaTiling::InitCompileInfo()
 }
 
 namespace {
+uint32_t ReadEnvUint32(const char *name, uint32_t defaultValue, uint32_t minValue, uint32_t maxValue)
+{
+    const char *value = std::getenv(name);
+    if (value == nullptr || *value == '\0') {
+        return defaultValue;
+    }
+    char *end = nullptr;
+    const unsigned long parsed = std::strtoul(value, &end, 10);
+    if (end == value || *end != '\0' || parsed < minValue || parsed > maxValue) {
+        return defaultValue;
+    }
+    return static_cast<uint32_t>(parsed);
+}
+
 void CopyOptionalOriginShape(gert::TilingContext *context, size_t index, gert::Shape &dst)
 {
     auto shape = context->GetOptionalInputShape(index);
@@ -168,6 +183,8 @@ RecurrentKdaTilingContext RecurrentKdaTiling::BuildProcessorContext() const
     ctx.stateVFirst = tilingData_.stateVFirst;
     ctx.outputFinalState = tilingData_.outputFinalState;
     ctx.inplaceFinalState = tilingData_.inplaceFinalState;
+    // Default on for A5; set RKDA_BATCH_L2NORM_FMA=0 for same-binary baseline A/B.
+    ctx.batchL2NormFma = compileInfo_.isA5 ? ReadEnvUint32("RKDA_BATCH_L2NORM_FMA", 1, 0, 1) : 0;
     return ctx;
 }
 
@@ -421,6 +438,7 @@ void RecurrentKdaTiling::PrintTilingData()
     OP_LOGD(context_->GetNodeName(), "allowNegEigval: [%u]", tilingData_.allowNegEigval);
     OP_LOGD(context_->GetNodeName(), "safeGate: [%u]", tilingData_.safeGate);
     OP_LOGD(context_->GetNodeName(), "stateVFirst: [%u]", tilingData_.stateVFirst);
+    OP_LOGD(context_->GetNodeName(), "batchL2NormFma: [%u]", tilingData_.batchL2NormFma);
     OP_LOGD(context_->GetNodeName(), "outputFinalState: [%u]", tilingData_.outputFinalState);
     OP_LOGD(context_->GetNodeName(), "inplaceFinalState: [%u]", tilingData_.inplaceFinalState);
     OP_LOGD(context_->GetNodeName(), "gateDtype: [%u]", tilingData_.gateDtype);

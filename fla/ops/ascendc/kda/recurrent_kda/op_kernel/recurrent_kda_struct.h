@@ -71,6 +71,10 @@ struct alignas(8) RecurrentKdaTilingData {
     uint64_t keyHeadStride;
     uint64_t valueTokenStride;
     uint64_t valueHeadStride;
+    // A5 experimental non-bit-exact fast path toggle: 1 enables zero-SyncVToS
+    // batch Q/K L2Norm + beta*k premultiply + 2-row interleaved MulAddDst FMA
+    // (default on A5); 0 falls back to bit-exact baseline.
+    uint32_t batchL2NormFma;
 };
 #pragma pack(pop)
 
