@@ -71,6 +71,9 @@ struct alignas(8) RecurrentKdaTilingData {
     uint64_t keyHeadStride;
     uint64_t valueTokenStride;
     uint64_t valueHeadStride;
+    // A5 K-first zero-copy transpose toggle: 1 enables direct UB transpose into
+    // stateInUb / stateOutQueue_ (default on A5); 0 falls back to baseline.
+    uint32_t kfirstZeroCopyTranspose;
 };
 #pragma pack(pop)
 

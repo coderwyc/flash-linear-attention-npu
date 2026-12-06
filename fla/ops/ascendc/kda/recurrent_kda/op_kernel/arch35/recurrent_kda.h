@@ -100,6 +100,7 @@ public:
         allowNegEigval_ = (tilingData->allowNegEigval == 1);
         safeGate_ = (tilingData->safeGate == 1);
         stateVFirst_ = (tilingData->stateVFirst == 1);
+        kfirstZeroCopyTranspose_ = (tilingData->kfirstZeroCopyTranspose == 1);
         shouldStoreState_ = (tilingData->inplaceFinalState == 1 || tilingData->outputFinalState == 1);
         gateDtype_ = tilingData->gateDtype;
         betaDtype_ = tilingData->betaDtype;
@@ -172,7 +173,13 @@ public:
         pipe_->InitBuffer(stateInQueue_, INPUT_BUFFER_NUM, alignK_ * vStep_ * sizeof(stateType));
         pipe_->InitBuffer(stateOutQueue_, stateOutBufferNum_, alignK_ * vStep_ * sizeof(stateType));
         if (!stateVFirst_) {
-            pipe_->InitBuffer(stateTransposeBuf_, alignK_ * vStep_ * sizeof(stateType));
+            if constexpr (std::is_same<stateType, float32_t>()) {
+                if (!kfirstZeroCopyTranspose_) {
+                    pipe_->InitBuffer(stateTransposeBuf_, alignK_ * vStep_ * sizeof(stateType));
+                }
+            } else {
+                pipe_->InitBuffer(stateTransposeBuf_, alignK_ * vStep_ * sizeof(stateType));
+            }
         }
         pipe_->InitBuffer(attnOutQueue_, attnOutBufferNum_, vStep_ * sizeof(outType));
         pipe_->InitBuffer(tmpBuff, restUbSize_);
@@ -738,15 +745,21 @@ private:
             } else {
                 Cast(stateInUb, stateLocal, AscendC::RoundMode::CAST_NONE, alignK_ * curSingleV);
             }
+        } else if constexpr (std::is_same<stateType, float32_t>()) {
+            if (kfirstZeroCopyTranspose_) {
+                TransposeKFirstToVFirst(stateInUb, stateLocal, curSingleV);
+                PipeBarrier<PIPE_V>();
+            } else {
+                LocalTensor<stateType> stateTransposeLocal = stateTransposeBuf_.Get<stateType>();
+                TransposeKFirstToVFirst(stateTransposeLocal, stateLocal, curSingleV);
+                PipeBarrier<PIPE_V>();
+                Adds(stateInUb, stateTransposeLocal, 0.0f, alignK_ * curSingleV);
+            }
         } else {
             LocalTensor<stateType> stateTransposeLocal = stateTransposeBuf_.Get<stateType>();
             TransposeKFirstToVFirst(stateTransposeLocal, stateLocal, curSingleV);
             PipeBarrier<PIPE_V>();
-            if constexpr (std::is_same<stateType, float32_t>()) {
-                Adds(stateInUb, stateTransposeLocal, 0.0f, alignK_ * curSingleV);
-            } else {
-                Cast(stateInUb, stateTransposeLocal, AscendC::RoundMode::CAST_NONE, alignK_ * curSingleV);
-            }
+            Cast(stateInUb, stateTransposeLocal, AscendC::RoundMode::CAST_NONE, alignK_ * curSingleV);
         }
         stateInQueue_.FreeTensor(stateLocal);
     }
@@ -1062,9 +1075,24 @@ private:
         if (shouldStoreState_) {
             LocalTensor<stateType> stateOutLocal = stateOutQueue_.AllocTensor<stateType>();
             if constexpr (std::is_same<stateType, float32_t>()) {
-                DataCopy(stateOutLocal, stateInUb, alignK_ * curSingleV);
+                if (!stateVFirst_ && kfirstZeroCopyTranspose_) {
+                    PipeBarrier<PIPE_V>();
+                    TransposeVFirstToKFirst(stateOutLocal, stateInUb, curSingleV);
+                    PipeBarrier<PIPE_V>();
+                } else {
+                    DataCopy(stateOutLocal, stateInUb, alignK_ * curSingleV);
+                }
             } else {
-                Cast(stateOutLocal, stateInUb, AscendC::RoundMode::CAST_RINT, alignK_ * curSingleV);
+                if (!stateVFirst_ && kfirstZeroCopyTranspose_) {
+                    LocalTensor<stateType> stateTransposeLocal = stateTransposeBuf_.Get<stateType>();
+                    PipeBarrier<PIPE_V>();
+                    Cast(stateTransposeLocal, stateInUb, AscendC::RoundMode::CAST_RINT, alignK_ * curSingleV);
+                    PipeBarrier<PIPE_V>();
+                    TransposeVFirstToKFirst(stateOutLocal, stateTransposeLocal, curSingleV);
+                    PipeBarrier<PIPE_V>();
+                } else {
+                    Cast(stateOutLocal, stateInUb, AscendC::RoundMode::CAST_RINT, alignK_ * curSingleV);
+                }
             }
             stateOutQueue_.EnQue<stateType>(stateOutLocal);
         }
@@ -1089,6 +1117,17 @@ private:
                 stateOutStride0_ * stateSlot + stateOutStride1_ * head + stateOutStride2_ * vOffset;
             DataCopyParams stateOutParams{static_cast<uint16_t>(curSingleV),
                                           static_cast<uint16_t>(realK_ * sizeof(stateType)), 0, 0};
+            DataCopyPad(finalStateGm_[stateOffset], stateOutLocal, stateOutParams);
+        } else if (kfirstZeroCopyTranspose_) {
+            uint64_t stateOffset = stateOutStride0_ * stateSlot + stateOutStride1_ * head +
+                                   stateOutStride3_ * vOffset;
+            int64_t srcStride = static_cast<int64_t>(
+                (vStep_ - curSingleV) * sizeof(stateType) / DATA_BLOCK_BYTES);
+            int64_t dstStride = static_cast<int64_t>(
+                (stateOutStride2_ - curSingleV) * sizeof(stateType));
+            DataCopyExtParams stateOutParams{static_cast<uint16_t>(realK_),
+                                             static_cast<uint32_t>(curSingleV * sizeof(stateType)),
+                                             srcStride, dstStride, 0};
             DataCopyPad(finalStateGm_[stateOffset], stateOutLocal, stateOutParams);
         } else {
             LocalTensor<stateType> stateTransposeLocal = stateTransposeBuf_.Get<stateType>();
@@ -1356,6 +1395,7 @@ private:
     bool allowNegEigval_;
     bool safeGate_;
     bool stateVFirst_;
+    bool kfirstZeroCopyTranspose_;
     bool shouldStoreState_;
     bool useAddFoldReduce_;
     float beta_;

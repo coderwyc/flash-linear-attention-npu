@@ -83,6 +83,7 @@ struct RecurrentKdaTilingContext {
     uint32_t stateVFirst = 0;
     uint32_t outputFinalState = 0;
     uint32_t inplaceFinalState = 1;
+    uint32_t kfirstZeroCopyTranspose = 0;
     ge::DataType stateDtype = ge::DT_BF16;
     ge::DataType gateDtype = ge::DT_FLOAT;
     ge::DataType betaDtype = ge::DT_FLOAT;
@@ -588,6 +589,7 @@ private:
         tiling.stateVFirst = ctx_.stateVFirst;
         tiling.outputFinalState = ctx_.outputFinalState;
         tiling.inplaceFinalState = ctx_.inplaceFinalState;
+        tiling.kfirstZeroCopyTranspose = (ctx_.isA5 != 0) ? ctx_.kfirstZeroCopyTranspose : 0;
         tiling.gateDtype = ctx_.gateDtype == ge::DT_FLOAT ? 0 : (ctx_.gateDtype == ge::DT_BF16 ? 1 : 2);
         tiling.betaDtype = ctx_.betaDtype == ge::DT_FLOAT ? 0 : (ctx_.betaDtype == ge::DT_BF16 ? 1 : 2);
         tiling.cuSeqlensDtype = ctx_.cuSeqlensDtype == ge::DT_INT32 ? 0 : 1;
@@ -706,7 +708,9 @@ private:
     {
         int64_t stateDtypeSize = (ctx_.stateDtype == ge::DT_FLOAT) ? 4 : 2;
         int64_t coeff = RKDA_INPUT_BUFFER_NUM * stateDtypeSize * aDk; // state input queue.
-        if (ctx_.stateVFirst == 0) {
+        const bool skipKFirstTransposeBuf =
+            (ctx_.isA5 != 0 && ctx_.stateDtype == ge::DT_FLOAT && ctx_.kfirstZeroCopyTranspose != 0);
+        if (ctx_.stateVFirst == 0 && !skipKFirstTransposeBuf) {
             coeff += stateDtypeSize * aDk; // K-first state transpose buffer.
         }
         coeff += static_cast<int64_t>(stateOutBufferNum) * stateDtypeSize * aDk;
