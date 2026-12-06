@@ -753,6 +753,169 @@ __simd_vf__ inline void StageV3Vf(
     }
 }
 
+__simd_callee__ inline void ApplyTriangularSourceStep(
+    RegTensor<float> &result0, RegTensor<float> &result1,
+    RegTensor<float> &sourceRow0, RegTensor<float> &sourceRow1,
+    __ubuf__ float *lkk, uint16_t targetRow, uint16_t source,
+    MaskReg &rowMask)
+{
+    RegTensor<float> factor0;
+    RegTensor<float> factor1;
+    RegTensor<float> product0;
+    RegTensor<float> product1;
+    LoadAlign<float, LoadDist::DIST_BRC_B32>(
+        factor0, lkk + targetRow * 64 + source);
+    LoadAlign<float, LoadDist::DIST_BRC_B32>(
+        factor1, lkk + (targetRow + 32) * 64 + 32 + source);
+    Mul(product0, sourceRow0, factor0, rowMask);
+    Mul(product1, sourceRow1, factor1, rowMask);
+    Sub(result0, result0, product0, rowMask);
+    Sub(result1, result1, product1, rowMask);
+}
+
+__simd_vf__ inline void StageV3VfGrouped4(
+    __ubuf__ float *rawScore,
+    __ubuf__ float *betaEff, __ubuf__ bfloat16_t *aqk,
+    __ubuf__ float *lkk, __ubuf__ float *b, __ubuf__ float *x0,
+    __ubuf__ float *x1, __ubuf__ float *negX1,
+    __ubuf__ bfloat16_t *akk, uint16_t band0Rows,
+    uint16_t band1Rows, uint16_t band2Rows, uint16_t band3Rows,
+    float scale)
+{
+    MaskReg full = CreateMask<float, MaskPattern::ALL>();
+    uint32_t lowerColumnCount = 32;
+    MaskReg lowerColumnMask = UpdateMask<float>(lowerColumnCount);
+    RegTensor<int32_t> column;
+    MaskReg upperColumnMask;
+    Arange<int32_t, IndexOrder::INCREASE_ORDER>(column, 0);
+    CompareScalar<int32_t, AscendC::CMPMODE::GE>(
+        upperColumnMask, column, 32, full);
+    UnpackStageV3Band<0>(rawScore, betaEff, aqk, lkk, b,
+                         band0Rows, scale, full,
+                         lowerColumnMask, upperColumnMask);
+    UnpackStageV3Band<1>(rawScore, betaEff, aqk, lkk, b,
+                         band1Rows, scale, full,
+                         lowerColumnMask, upperColumnMask);
+    UnpackStageV3Band<2>(rawScore, betaEff, aqk, lkk, b,
+                         band2Rows, scale, full,
+                         lowerColumnMask, upperColumnMask);
+    UnpackStageV3Band<3>(rawScore, betaEff, aqk, lkk, b,
+                         band3Rows, scale, full,
+                         lowerColumnMask, upperColumnMask);
+    LocalMemBar<MemType::VEC_STORE, MemType::VEC_LOAD>();
+
+    uint32_t rowCount = 32;
+    MaskReg rowMask = UpdateMask<float>(rowCount);
+    RegTensor<float> xZero;
+    RegTensor<float> one;
+    Duplicate(xZero, 0.0F, full);
+    Duplicate(one, 1.0F, full);
+
+    for (uint16_t offset = 0; offset < 32 * 32; offset += 64) {
+        StoreAlign(x0 + offset, xZero, full);
+        StoreAlign(x1 + offset, xZero, full);
+    }
+    LocalMemBar<MemType::VEC_STORE, MemType::VEC_LOAD>();
+
+    // 按四行分组递推：每组复用已读入的前缀源行（UB load 992 -> 224），
+    // 组内直接寄存器传递已完成行，递推写后读屏障从 31 次降至 8 次，
+    // 每个目标行的 source 遍历顺序与 FP32 Mul/Sub 逐位等价。
+    for (uint16_t rowBase = 0; rowBase < 32; rowBase += 4) {
+        RegTensor<float> res0_0;
+        RegTensor<float> res0_1;
+        RegTensor<float> res0_2;
+        RegTensor<float> res0_3;
+        RegTensor<float> res1_0;
+        RegTensor<float> res1_1;
+        RegTensor<float> res1_2;
+        RegTensor<float> res1_3;
+        MaskReg diag;
+        CompareScalar<int32_t, AscendC::CMPMODE::EQ>(
+            diag, column, static_cast<int32_t>(rowBase), rowMask);
+        Select(res0_0, one, xZero, diag);
+        Select(res1_0, one, xZero, diag);
+        CompareScalar<int32_t, AscendC::CMPMODE::EQ>(
+            diag, column, static_cast<int32_t>(rowBase + 1), rowMask);
+        Select(res0_1, one, xZero, diag);
+        Select(res1_1, one, xZero, diag);
+        CompareScalar<int32_t, AscendC::CMPMODE::EQ>(
+            diag, column, static_cast<int32_t>(rowBase + 2), rowMask);
+        Select(res0_2, one, xZero, diag);
+        Select(res1_2, one, xZero, diag);
+        CompareScalar<int32_t, AscendC::CMPMODE::EQ>(
+            diag, column, static_cast<int32_t>(rowBase + 3), rowMask);
+        Select(res0_3, one, xZero, diag);
+        Select(res1_3, one, xZero, diag);
+
+        for (uint16_t source = 0; source < rowBase; ++source) {
+            RegTensor<float> sourceRow0;
+            RegTensor<float> sourceRow1;
+            LoadAlign(sourceRow0, x0 + source * 32);
+            LoadAlign(sourceRow1, x1 + source * 32);
+            ApplyTriangularSourceStep(
+                res0_0, res1_0, sourceRow0, sourceRow1,
+                lkk, rowBase, source, rowMask);
+            ApplyTriangularSourceStep(
+                res0_1, res1_1, sourceRow0, sourceRow1,
+                lkk, rowBase + 1, source, rowMask);
+            ApplyTriangularSourceStep(
+                res0_2, res1_2, sourceRow0, sourceRow1,
+                lkk, rowBase + 2, source, rowMask);
+            ApplyTriangularSourceStep(
+                res0_3, res1_3, sourceRow0, sourceRow1,
+                lkk, rowBase + 3, source, rowMask);
+        }
+
+        // 组内递推：已完成的 res0_0/1/2 与 res1_0/1/2 直接驻留寄存器。
+        ApplyTriangularSourceStep(
+            res0_1, res1_1, res0_0, res1_0, lkk, rowBase + 1, rowBase, rowMask);
+        ApplyTriangularSourceStep(
+            res0_2, res1_2, res0_0, res1_0, lkk, rowBase + 2, rowBase, rowMask);
+        ApplyTriangularSourceStep(
+            res0_3, res1_3, res0_0, res1_0, lkk, rowBase + 3, rowBase, rowMask);
+
+        ApplyTriangularSourceStep(
+            res0_2, res1_2, res0_1, res1_1,
+            lkk, rowBase + 2, rowBase + 1, rowMask);
+        ApplyTriangularSourceStep(
+            res0_3, res1_3, res0_1, res1_1,
+            lkk, rowBase + 3, rowBase + 1, rowMask);
+
+        ApplyTriangularSourceStep(
+            res0_3, res1_3, res0_2, res1_2,
+            lkk, rowBase + 3, rowBase + 2, rowMask);
+
+        StoreAlign(x0 + rowBase * 32, res0_0, rowMask);
+        StoreAlign(x0 + (rowBase + 1) * 32, res0_1, rowMask);
+        StoreAlign(x0 + (rowBase + 2) * 32, res0_2, rowMask);
+        StoreAlign(x0 + (rowBase + 3) * 32, res0_3, rowMask);
+        StoreAlign(x1 + rowBase * 32, res1_0, rowMask);
+        StoreAlign(x1 + (rowBase + 1) * 32, res1_1, rowMask);
+        StoreAlign(x1 + (rowBase + 2) * 32, res1_2, rowMask);
+        StoreAlign(x1 + (rowBase + 3) * 32, res1_3, rowMask);
+        LocalMemBar<MemType::VEC_STORE, MemType::VEC_LOAD>();
+    }
+
+    for (uint16_t row = 0; row < 32; ++row) {
+        RegTensor<float> x1Row;
+        LoadAlign(x1Row, x1 + row * 32);
+        Muls(x1Row, x1Row, -1.0F, rowMask);
+        StoreAlign(negX1 + row * 32, x1Row, rowMask);
+    }
+    for (uint16_t row = 0; row < 32; ++row) {
+        RegTensor<float> diagonalRow;
+        LoadAlign(diagonalRow, x0 + row * 32);
+        Store32FromFp32(akk + row * 64, diagonalRow);
+        Store32FromFp32(akk + row * 64 + 32, xZero);
+    }
+    for (uint16_t row = 0; row < 32; ++row) {
+        RegTensor<float> diagonalRow;
+        Store32FromFp32(akk + (row + 32) * 64, xZero);
+        LoadAlign(diagonalRow, x1 + row * 32);
+        Store32FromFp32(akk + (row + 32) * 64 + 32, diagonalRow);
+    }
+}
+
 template <typename CompilePolicy>
 __simd_vf__ inline void StageV6Vf(
     __ubuf__ bfloat16_t *qHat, __ubuf__ bfloat16_t *kHat,
@@ -1398,18 +1561,33 @@ private:
 
         AscendC::Mutex::Lock<PIPE_V>(mutex);
         // asc_vf_call 返回时 VF 已完成；Mutex 继续表达静态 UB 的 V 到 MTE3 生命周期。
-        asc_vf_call<Detail::StageV3Vf>(
-            reinterpret_cast<__ubuf__ float *>(rawScore.GetPhyAddr()),
-            reinterpret_cast<__ubuf__ float *>(betaEff.GetPhyAddr()),
-            reinterpret_cast<__ubuf__ bfloat16_t *>(aqk.GetPhyAddr()),
-            reinterpret_cast<__ubuf__ float *>(lkk.GetPhyAddr()),
-            reinterpret_cast<__ubuf__ float *>(b.GetPhyAddr()),
-            reinterpret_cast<__ubuf__ float *>(x0.GetPhyAddr()),
-            reinterpret_cast<__ubuf__ float *>(x1.GetPhyAddr()),
-            reinterpret_cast<__ubuf__ float *>(negX1.GetPhyAddr()),
-            reinterpret_cast<__ubuf__ bfloat16_t *>(akk.GetPhyAddr()),
-            band0Rows, band1Rows, band2Rows, band3Rows,
-            args_.tiling.scale);
+        if ((args_.tiling.pipelineVariant & 1U) != 0U) {
+            asc_vf_call<Detail::StageV3VfGrouped4>(
+                reinterpret_cast<__ubuf__ float *>(rawScore.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(betaEff.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ bfloat16_t *>(aqk.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(lkk.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(b.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(x0.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(x1.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(negX1.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ bfloat16_t *>(akk.GetPhyAddr()),
+                band0Rows, band1Rows, band2Rows, band3Rows,
+                args_.tiling.scale);
+        } else {
+            asc_vf_call<Detail::StageV3Vf>(
+                reinterpret_cast<__ubuf__ float *>(rawScore.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(betaEff.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ bfloat16_t *>(aqk.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(lkk.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(b.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(x0.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(x1.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ float *>(negX1.GetPhyAddr()),
+                reinterpret_cast<__ubuf__ bfloat16_t *>(akk.GetPhyAddr()),
+                band0Rows, band1Rows, band2Rows, band3Rows,
+                args_.tiling.scale);
+        }
         AscendC::Mutex::Unlock<PIPE_V>(mutex);
 
         AscendC::GlobalTensor<float> payload;

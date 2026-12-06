@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <limits>
@@ -598,7 +599,11 @@ ge::graphStatus Tiling4ChunkKdaFwdPrepare(gert::TilingContext *context)
         static_cast<uint64_t>(*useExp2Ptr),
         static_cast<uint64_t>(*safeGatePtr),
         outputMode);
-    const auto pipeline = PreparePipeline::Generic;
+    const char *v3GroupedEnv = std::getenv("FLA_KDA_PREPARE_V3_4ROW");
+    const uint32_t pipelineVariant =
+        (isAscend950 && (v3GroupedEnv == nullptr || std::strcmp(v3GroupedEnv, "0") != 0))
+            ? 1U
+            : static_cast<uint32_t>(PreparePipeline::Generic);
     const uint64_t tilingKey = isAscend950 ? legacyTilingKey
         : RuntimeKey::Encode(normMode, gateMode);
 
@@ -621,7 +626,7 @@ ge::graphStatus Tiling4ChunkKdaFwdPrepare(gert::TilingContext *context)
     tiling.set_betaMode(betaMode);
     tiling.set_gateMode(gateMode);
     tiling.set_outputMode(outputMode);
-    tiling.set_pipelineVariant(static_cast<uint32_t>(pipeline));
+    tiling.set_pipelineVariant(pipelineVariant);
     tiling.set_useExp2(*useExp2Ptr);
 
     context->SetTilingKey(tilingKey);
