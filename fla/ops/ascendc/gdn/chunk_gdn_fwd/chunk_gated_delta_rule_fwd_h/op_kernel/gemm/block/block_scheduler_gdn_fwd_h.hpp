@@ -96,6 +96,7 @@ struct BlockSchedulerGdnFwdH {
     uint32_t vHeadDim;
     uint32_t chunkSize;
     uint32_t vBlockSize{128};
+    uint32_t vBlockCount{1};
     uint32_t isVariedLen;
     uint32_t shapeBatch;
     uint32_t tokenBatch;
@@ -211,8 +212,13 @@ struct BlockSchedulerGdnFwdH {
 
         cubeCoreIdx = coreIdx;
         cubeCoreNum = coreNum;
-        vBlockSize = vHeadDim;
-        taskNum = batch * vNumHead;
+        vBlockCount = 1;
+        if (!isVariedLen && vHeadDim == 128 && chunkSize == 64 && totalChunks > 1 &&
+            totalTokens == totalChunks * chunkSize) {
+            vBlockCount = 2;
+        }
+        vBlockSize = vHeadDim / vBlockCount;
+        taskNum = batch * vNumHead * vBlockCount;
         headGroups = vNumHead / kNumHead;
         // A short final chunk can retire one AIV subcore before its partner. Keep one task stream
         // per core until the two-stream protocol has a reverse credit for that asymmetric tail.
@@ -274,8 +280,9 @@ struct BlockSchedulerGdnFwdH {
 
     CATLASS_DEVICE
     void InitNewStream(GDNFwdHStream& newStream) {
-        newStream.batchIdx = taskIdx / vNumHead;
-        newStream.vHeadIdx = taskIdx % vNumHead;
+        uint32_t headTaskIdx = taskIdx / vBlockCount;
+        newStream.batchIdx = headTaskIdx / vNumHead;
+        newStream.vHeadIdx = headTaskIdx % vNumHead;
         newStream.kHeadIdx = newStream.vHeadIdx / headGroups;
         newStream.shapeBatchIdx = isVariedLen ? 0 : newStream.batchIdx;
         newStream.tokenBatchIdx = isVariedLen ? newStream.batchIdx : 0;
@@ -322,7 +329,7 @@ struct BlockSchedulerGdnFwdH {
 
         offset.isInitialState = stream.chunkIdx == 0;
         offset.isFinalState = stream.chunkIdx == (stream.batchChunks - 1);
-        uint32_t vBlockOffset = 0;
+        uint32_t vBlockOffset = (taskIdx % vBlockCount) * vBlockSize;
         uint32_t vBlockDim = vBlockSize;
         offset.initialStateOffset = (stream.batchIdx * vNumHead + stream.vHeadIdx) * kHeadDim * vHeadDim + vBlockOffset;
         offset.finalStateOffset = (stream.batchIdx * vNumHead + stream.vHeadIdx) * kHeadDim * vHeadDim + vBlockOffset;
