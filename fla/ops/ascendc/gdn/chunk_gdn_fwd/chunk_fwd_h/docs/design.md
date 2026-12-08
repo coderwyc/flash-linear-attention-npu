@@ -76,7 +76,8 @@ value-head consumer，则该份 `K` 只从 GM 读取一次并使用 bypass；con
 ### Stage1：向量修正
 
 AIV 读取 `U` 和 P，计算 `V_new`；g-only 同时生成带相对 gate 的 BF16 right，gk-only
-直接以 BF16 `V_new` 作为 right。`V_new` 写 GM。right 必须经 MTE3 写 GM workspace，禁止
+直接以 BF16 `V_new` 作为 right。`V_new` 写 GM。g-only 的 right 必须经 MTE3 写 GM workspace；
+A2/A3 的 gk-only 不再重复写出 right 副本，Stage2 直接读取已写入 GM 的 `V_new`。两种模式都禁止
 UB 直搬 L1。
 
 A5 从 MTE2 后开始的全部向量计算由 RegBase VF 完成。g-only 的完整 chunk 先将 64 个
@@ -88,7 +89,8 @@ UB 余量。VF 只使用 `if constexpr` 模板分支和明确类型的 `for` 循
 ### Stage2：第二次矩阵乘
 
 AIC 此时才读取本 round 实际需要的 kg/k_raw，并等待每个 head 独立的 `RIGHT_READY`，把
-GM ND right 搬为 L1 Cube 输入。计算 `D=k^T@right`；`state_v_first=true` 时使用等价转置式
+GM ND right 搬为 L1 Cube 输入（A2/A3 上 g-only 从 right workspace 读取，gk-only 直接从 `V_new`
+的对应地址读取）。计算 `D=k^T@right`；`state_v_first=true` 时使用等价转置式
 `D_physical=right^T@k`，直接生成物理 `[V,K]`。tail chunk 对当前实际 kg/k_raw 槽和各 head
 right 槽分别清零后再覆盖有效数据，Cube K 取 `AlignUp(valid_tokens,16)`。
 
@@ -330,7 +332,7 @@ head round 的展开数组。kernel 在进入 chunk 循环前，按 `kNumHead/vN
 | `shapeBatch` | dense 的物理 batch；varlen 固定为 1 |
 | `tokenBatch` | varlen 的 sequence 数；dense 固定为 1 |
 | `vWorkspaceOffset` | A2/A3 P 的 GM scratch，按 FP32 slot stride 预留 `[blockDim,4,64,128]`；实际元素为 PType |
-| `vUpdateWorkspaceOffset` | Stage1 BF16 right 的 GM workspace，形状为 `[blockDim,4,64,128]` |
+| `vUpdateWorkspaceOffset` | Stage1 BF16 right 的 GM workspace，形状为 `[blockDim,4,64,128]`；A2/A3 的 gk-only 直接复用 `V_new`，该段预留保持不变 |
 | `kDecayWorkspaceOffset` | FP32 rolling state 的 GM workspace，形状为 `[blockDim,4,128,128]`；A5 使用每 AIV 两份常驻 state，不访问该段 |
 | `hWorkspaceOffset` | A2/A3 D 的 FP32 GM scratch，形状为 `[blockDim,4,128,128]` |
 
