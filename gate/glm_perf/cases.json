@@ -1,0 +1,1216 @@
+{
+  "seed": 20260817,
+  "device": 2,
+  "soc": "ascend910b",
+  "note": "GLM-5.3-Flash KDA 门槛性能矩阵（手册 §3 全矩阵）；kernel_names 为手册 §0.1 口径（msopprof --kernel-name 用），kernel_symbols 为 op_kernel 内 __global__ 符号名",
+  "cases": [
+    {
+      "id": "rkda_decode_n1_t1",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 1,
+        "t": 1,
+        "accepted": "none"
+      },
+      "note": "decode",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_decode_n8_t1",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 8,
+        "t": 1,
+        "accepted": "none"
+      },
+      "note": "decode",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_decode_n32_t1",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 32,
+        "t": 1,
+        "accepted": "none"
+      },
+      "note": "decode 纯，主战场",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_decode_n64_t1",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 64,
+        "t": 1,
+        "accepted": "none"
+      },
+      "note": "decode",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_decode_n128_t1",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 128,
+        "t": 1,
+        "accepted": "none"
+      },
+      "note": "decode",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n1_t4_acc_full",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 1,
+        "t": 4,
+        "accepted": "full"
+      },
+      "note": "MTP num_spec=3+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n1_t4_acc_partial",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 1,
+        "t": 4,
+        "accepted": "partial"
+      },
+      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n1_t6_acc_full",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 1,
+        "t": 6,
+        "accepted": "full"
+      },
+      "note": "MTP num_spec=5+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n1_t6_acc_partial",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 1,
+        "t": 6,
+        "accepted": "partial"
+      },
+      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n8_t4_acc_full",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 8,
+        "t": 4,
+        "accepted": "full"
+      },
+      "note": "MTP num_spec=3+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n8_t4_acc_partial",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 8,
+        "t": 4,
+        "accepted": "partial"
+      },
+      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n8_t6_acc_full",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 8,
+        "t": 6,
+        "accepted": "full"
+      },
+      "note": "MTP num_spec=5+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n8_t6_acc_partial",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 8,
+        "t": 6,
+        "accepted": "partial"
+      },
+      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n32_t4_acc_full",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 32,
+        "t": 4,
+        "accepted": "full"
+      },
+      "note": "MTP num_spec=3+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n32_t4_acc_partial",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 32,
+        "t": 4,
+        "accepted": "partial"
+      },
+      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n32_t6_acc_full",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 32,
+        "t": 6,
+        "accepted": "full"
+      },
+      "note": "MTP num_spec=5+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n32_t6_acc_partial",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 32,
+        "t": 6,
+        "accepted": "partial"
+      },
+      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n64_t4_acc_full",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 64,
+        "t": 4,
+        "accepted": "full"
+      },
+      "note": "MTP num_spec=3+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n64_t4_acc_partial",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 64,
+        "t": 4,
+        "accepted": "partial"
+      },
+      "note": "MTP num_spec=3+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n64_t6_acc_full",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 64,
+        "t": 6,
+        "accepted": "full"
+      },
+      "note": "MTP num_spec=5+1 num_accepted_tokens 全收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "rkda_mtp_n64_t6_acc_partial",
+      "op": "recurrent_kda",
+      "bench_script": "bench_recurrent_kda.py",
+      "kernel_names": [
+        "recurrent_kda"
+      ],
+      "kernel_symbols": [
+        "recurrent_kda"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 64,
+        "t": 6,
+        "accepted": "partial"
+      },
+      "note": "MTP num_spec=5+1 num_accepted_tokens 部分收",
+      "kernel_patterns": [
+        "RecurrentKda*"
+      ]
+    },
+    {
+      "id": "conv_update_decode_n1_t1",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 1,
+        "t": 1,
+        "channels": 24576,
+        "accepted": "none"
+      },
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_decode_n8_t1",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 8,
+        "t": 1,
+        "channels": 24576,
+        "accepted": "none"
+      },
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_decode_n32_t1",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 32,
+        "t": 1,
+        "channels": 24576,
+        "accepted": "none"
+      },
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_decode_n64_t1",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 64,
+        "t": 1,
+        "channels": 24576,
+        "accepted": "none"
+      },
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_decode_n128_t1",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 128,
+        "t": 1,
+        "channels": 24576,
+        "accepted": "none"
+      },
+      "note": "decode，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n1_t4_acc_full",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 1,
+        "t": 4,
+        "channels": 24576,
+        "accepted": "full"
+      },
+      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n1_t4_acc_partial",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 1,
+        "t": 4,
+        "channels": 24576,
+        "accepted": "partial"
+      },
+      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n1_t6_acc_full",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 1,
+        "t": 6,
+        "channels": 24576,
+        "accepted": "full"
+      },
+      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n1_t6_acc_partial",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 1,
+        "t": 6,
+        "channels": 24576,
+        "accepted": "partial"
+      },
+      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n8_t4_acc_full",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 8,
+        "t": 4,
+        "channels": 24576,
+        "accepted": "full"
+      },
+      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n8_t4_acc_partial",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 8,
+        "t": 4,
+        "channels": 24576,
+        "accepted": "partial"
+      },
+      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n8_t6_acc_full",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 8,
+        "t": 6,
+        "channels": 24576,
+        "accepted": "full"
+      },
+      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n8_t6_acc_partial",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 8,
+        "t": 6,
+        "channels": 24576,
+        "accepted": "partial"
+      },
+      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n32_t4_acc_full",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 32,
+        "t": 4,
+        "channels": 24576,
+        "accepted": "full"
+      },
+      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n32_t4_acc_partial",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 32,
+        "t": 4,
+        "channels": 24576,
+        "accepted": "partial"
+      },
+      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n32_t6_acc_full",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 32,
+        "t": 6,
+        "channels": 24576,
+        "accepted": "full"
+      },
+      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n32_t6_acc_partial",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 32,
+        "t": 6,
+        "channels": 24576,
+        "accepted": "partial"
+      },
+      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n64_t4_acc_full",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 64,
+        "t": 4,
+        "channels": 24576,
+        "accepted": "full"
+      },
+      "note": "MTP state_len=3+4，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n64_t4_acc_partial",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 64,
+        "t": 4,
+        "channels": 24576,
+        "accepted": "partial"
+      },
+      "note": "MTP state_len=3+4，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n64_t6_acc_full",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 64,
+        "t": 6,
+        "channels": 24576,
+        "accepted": "full"
+      },
+      "note": "MTP state_len=3+6，num_accepted 全收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_mtp_n64_t6_acc_partial",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "mtp",
+      "params": {
+        "n": 64,
+        "t": 6,
+        "channels": 24576,
+        "accepted": "partial"
+      },
+      "note": "MTP state_len=3+6，num_accepted 部分收，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_update_decode_n32_t1_c3072",
+      "op": "causal_conv1d_update",
+      "bench_script": "bench_causal_conv1d_update.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "decode",
+      "params": {
+        "n": 32,
+        "t": 1,
+        "channels": 3072,
+        "accepted": "none"
+      },
+      "note": "线上 TP8 等效：单卡通道 24576/8=3072",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "chunk_kda_t512",
+      "op": "chunk_kda_fwd",
+      "bench_script": "bench_chunk_kda_fwd.py",
+      "kernel_names": [
+        "chunk_kda_fwd"
+      ],
+      "kernel_symbols": [
+        "chunk_kda_fwd"
+      ],
+      "path": "fused",
+      "params": {
+        "t": 512
+      },
+      "note": "work_items=512，融合 kernel",
+      "kernel_patterns": [
+        "ChunkKdaFwd_*"
+      ]
+    },
+    {
+      "id": "chunk_kda_t1024",
+      "op": "chunk_kda_fwd",
+      "bench_script": "bench_chunk_kda_fwd.py",
+      "kernel_names": [
+        "chunk_kda_fwd"
+      ],
+      "kernel_symbols": [
+        "chunk_kda_fwd"
+      ],
+      "path": "fused",
+      "params": {
+        "t": 1024
+      },
+      "note": "work_items=1024，融合 kernel",
+      "kernel_patterns": [
+        "ChunkKdaFwd_*"
+      ]
+    },
+    {
+      "id": "chunk_kda_t2048",
+      "op": "chunk_kda_fwd",
+      "bench_script": "bench_chunk_kda_fwd.py",
+      "kernel_names": [
+        "chunk_kda_fwd"
+      ],
+      "kernel_symbols": [
+        "chunk_kda_fwd"
+      ],
+      "path": "fused",
+      "params": {
+        "t": 2048
+      },
+      "note": "work_items=2048，融合 kernel",
+      "kernel_patterns": [
+        "ChunkKdaFwd_*"
+      ]
+    },
+    {
+      "id": "chunk_kda_t4096",
+      "op": "chunk_kda_fwd",
+      "bench_script": "bench_chunk_kda_fwd.py",
+      "kernel_names": [
+        "ChunkKdaFwdPrepare",
+        "ChunkFwdH",
+        "ChunkKdaFwdFinalize"
+      ],
+      "kernel_symbols": [
+        "chunk_kda_fwd_prepare",
+        "chunk_gated_delta_rule_fwd_h",
+        "chunk_kda_fwd_finalize"
+      ],
+      "path": "v2",
+      "params": {
+        "t": 4096
+      },
+      "note": "work_items=4096，V2 三算子组合，三 kernel 分别采集求和",
+      "kernel_patterns": [
+        "ChunkKdaFwdPrepare_*",
+        "ChunkFwdH_*",
+        "ChunkKdaFwdFinalize_*"
+      ]
+    },
+    {
+      "id": "chunk_kda_t8192",
+      "op": "chunk_kda_fwd",
+      "bench_script": "bench_chunk_kda_fwd.py",
+      "kernel_names": [
+        "ChunkKdaFwdPrepare",
+        "ChunkFwdH",
+        "ChunkKdaFwdFinalize"
+      ],
+      "kernel_symbols": [
+        "chunk_kda_fwd_prepare",
+        "chunk_gated_delta_rule_fwd_h",
+        "chunk_kda_fwd_finalize"
+      ],
+      "path": "v2",
+      "params": {
+        "t": 8192
+      },
+      "note": "work_items=8192，V2 三算子组合，三 kernel 分别采集求和",
+      "kernel_patterns": [
+        "ChunkKdaFwdPrepare_*",
+        "ChunkFwdH_*",
+        "ChunkKdaFwdFinalize_*"
+      ]
+    },
+    {
+      "id": "chunk_kda_t16384",
+      "op": "chunk_kda_fwd",
+      "bench_script": "bench_chunk_kda_fwd.py",
+      "kernel_names": [
+        "ChunkKdaFwdPrepare",
+        "ChunkFwdH",
+        "ChunkKdaFwdFinalize"
+      ],
+      "kernel_symbols": [
+        "chunk_kda_fwd_prepare",
+        "chunk_gated_delta_rule_fwd_h",
+        "chunk_kda_fwd_finalize"
+      ],
+      "path": "v2",
+      "params": {
+        "t": 16384
+      },
+      "note": "work_items=16384，V2 三算子组合，三 kernel 分别采集求和",
+      "kernel_patterns": [
+        "ChunkKdaFwdPrepare_*",
+        "ChunkFwdH_*",
+        "ChunkKdaFwdFinalize_*"
+      ]
+    },
+    {
+      "id": "chunk_kda_t32768",
+      "op": "chunk_kda_fwd",
+      "bench_script": "bench_chunk_kda_fwd.py",
+      "kernel_names": [
+        "ChunkKdaFwdPrepare",
+        "ChunkFwdH",
+        "ChunkKdaFwdFinalize"
+      ],
+      "kernel_symbols": [
+        "chunk_kda_fwd_prepare",
+        "chunk_gated_delta_rule_fwd_h",
+        "chunk_kda_fwd_finalize"
+      ],
+      "path": "v2",
+      "params": {
+        "t": 32768
+      },
+      "note": "work_items=32768，V2 三算子组合，三 kernel 分别采集求和",
+      "kernel_patterns": [
+        "ChunkKdaFwdPrepare_*",
+        "ChunkFwdH_*",
+        "ChunkKdaFwdFinalize_*"
+      ]
+    },
+    {
+      "id": "conv_fn_t1024_init_t",
+      "op": "causal_conv1d_fn",
+      "bench_script": "bench_causal_conv1d_fn.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "prefill",
+      "params": {
+        "t": 1024,
+        "channels": 24576,
+        "has_initial_state": true
+      },
+      "note": "prefill，has_initial_state=True，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_fn_t1024_init_f",
+      "op": "causal_conv1d_fn",
+      "bench_script": "bench_causal_conv1d_fn.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "prefill",
+      "params": {
+        "t": 1024,
+        "channels": 24576,
+        "has_initial_state": false
+      },
+      "note": "prefill，has_initial_state=False，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_fn_t4096_init_t",
+      "op": "causal_conv1d_fn",
+      "bench_script": "bench_causal_conv1d_fn.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "prefill",
+      "params": {
+        "t": 4096,
+        "channels": 24576,
+        "has_initial_state": true
+      },
+      "note": "prefill，has_initial_state=True，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_fn_t4096_init_f",
+      "op": "causal_conv1d_fn",
+      "bench_script": "bench_causal_conv1d_fn.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "prefill",
+      "params": {
+        "t": 4096,
+        "channels": 24576,
+        "has_initial_state": false
+      },
+      "note": "prefill，has_initial_state=False，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_fn_t16384_init_t",
+      "op": "causal_conv1d_fn",
+      "bench_script": "bench_causal_conv1d_fn.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "prefill",
+      "params": {
+        "t": 16384,
+        "channels": 24576,
+        "has_initial_state": true
+      },
+      "note": "prefill，has_initial_state=True，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    },
+    {
+      "id": "conv_fn_t16384_init_f",
+      "op": "causal_conv1d_fn",
+      "bench_script": "bench_causal_conv1d_fn.py",
+      "kernel_names": [
+        "causal_conv1d"
+      ],
+      "kernel_symbols": [
+        "causal_conv1d"
+      ],
+      "path": "prefill",
+      "params": {
+        "t": 16384,
+        "channels": 24576,
+        "has_initial_state": false
+      },
+      "note": "prefill，has_initial_state=False，通道 24576",
+      "kernel_patterns": [
+        "CausalConv1d*"
+      ]
+    }
+  ]
+}
